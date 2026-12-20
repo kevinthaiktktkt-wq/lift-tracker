@@ -2,6 +2,12 @@
 
 Krafttraining tracken im Browser bzw. als installierte Web-App. Alle Daten bleiben lokal auf dem Gerät (IndexedDB). Funktioniert offline.
 
+## Übungen
+
+- Im Tab *Training* wählst du erst die **Kategorie** (Brust, Rücken, Schultern, Bizeps, Trizeps, Beine, Gesäß, Bauch, Ganzkörper, Sonstiges) und dann die **Übung aus der Liste**.
+- Neue Übungen legst du über „＋ Neue Übung anlegen …“ an. Die App erkennt gleiche und ähnliche Namen und bietet dann die vorhandene Übung an.
+- Unter *Mehr → Übungen verwalten* kannst du Übungen umbenennen, die Kategorie ändern, mit einer anderen zusammenführen oder löschen (nur wenn sie in keinem Training vorkommt).
+
 ## Dateien
 
 | Datei | Aufgabe |

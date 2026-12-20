@@ -149,3 +149,34 @@ svg.chart .dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
   max-width: 90vw; text-align: center;
 }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* Übungsauswahl, Tags, Verwaltung */
+.field { display: block; margin: 0 0 10px; color: var(--muted); font-size: 14px; }
+.field select, .field input { margin-top: 4px; color: var(--text); font-size: 16px; }
+.newbox { margin-top: 4px; }
+.newbox[hidden] { display: none; }
+.tag {
+  display: inline-block; margin-top: 2px; padding: 1px 8px;
+  font-size: 12px; font-weight: 600; color: var(--muted);
+  background: var(--card2); border-radius: 999px;
+}
+.wk li b .tag { margin: 0 0 0 4px; }
+.group { margin: 14px 0 4px; font-size: 13px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; }
+.exrow {
+  width: 100%; display: flex; justify-content: space-between; align-items: center;
+  font: inherit; color: var(--text); text-align: left;
+  background: none; border: 0; border-top: 1px solid var(--line);
+  padding: 12px 2px; cursor: pointer;
+}
+.exrow:active { background: var(--card2); }
+
+dialog.dlg {
+  background: var(--card); color: var(--text);
+  border: 1px solid var(--line); border-radius: 14px;
+  padding: 16px; width: min(92vw, 420px);
+}
+dialog.dlg::backdrop { background: rgba(0, 0, 0, .65); }
+.dlg h2 { margin-bottom: 8px; }
+.dlg .btn { width: 100%; margin-top: 8px; }
+.dlg select { margin-top: 4px; }
+.dlg hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }

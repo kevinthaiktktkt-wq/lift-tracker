@@ -2,6 +2,21 @@
 (() => {
   'use strict';
 
+  const { CATEGORIES, DEFAULT_CATEGORY, cleanName, normKey } = Storage;
+
+  /* ---------- Service Worker (Offline + Updates) ---------- */
+  // Muss GANZ am Anfang stehen, bevor irgendetwas asynchron wartet: Sonst kann eine neue
+  // Version schon übernehmen, bevor der Hörer da ist, und die App bliebe auf dem alten Stand.
+  if ('serviceWorker' in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    // Wenn eine neue Version übernimmt, einmal neu laden (der Entwurf bleibt erhalten).
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloading) { reloading = true; location.reload(); }
+    });
+    navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service Worker:', err));
+  }
+
   /* ---------- kleine Helfer ---------- */
   const $ = sel => document.querySelector(sel);
   const pad = n => String(n).padStart(2, '0');
@@ -23,11 +38,6 @@
     return el;
   }
 
-  const uid = () =>
-    (window.crypto && crypto.randomUUID)
-      ? crypto.randomUUID()
-      : Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-
   const todayStr = () => {
     const d = new Date();
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -44,7 +54,6 @@
     return Number.isFinite(n) ? n : null;
   };
   const fmtNum = n => String(Math.round(n * 100) / 100).replace('.', ',');
-  const normName = s => s.trim().toLowerCase();
 
   let toastTimer = null;
   function toast(msg) {
@@ -52,17 +61,39 @@
     t.textContent = msg;
     t.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+
+  // Abstand zwischen zwei Wörtern (Anzahl nötiger Buchstaben-Änderungen) – erkennt Tippfehler
+  function editDistance(a, b) {
+    if (!a.length) return b.length;
+    if (!b.length) return a.length;
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
   }
 
   /* ---------- Zustand ---------- */
-  let workouts = [];          // alle gespeicherten Trainings (neueste zuerst)
-  let currentTab = 'train';
-  let progressExercise = '';  // gewählte Übung im Fortschritt-Tab
-  let progressMetric = 'max'; // 'max' oder 'e1rm'
+  let workouts = [];           // alle gespeicherten Trainings (neueste zuerst)
+  let exercises = [];          // Übungskatalog (alphabetisch)
+  let exById = new Map();
+  let progressExerciseId = ''; // gewählte Übung im Fortschritt-Tab
+  let progressMetric = 'max';  // 'max' oder 'e1rm'
+
+  const LASTCAT_KEY = 'lift-tracker-lastcat';
+  const lastCategory = () => {
+    try { const c = localStorage.getItem(LASTCAT_KEY); if (CATEGORIES.includes(c)) return c; } catch (e) { /* egal */ }
+    return CATEGORIES[0];
+  };
 
   const DRAFT_KEY = 'lift-tracker-draft';
-  const newDraft = () => ({ id: uid(), date: todayStr(), exercises: [] });
+  const newDraft = () => ({ id: Storage.newId(), date: todayStr(), exercises: [] });
   function loadDraft() {
     try {
       const d = JSON.parse(localStorage.getItem(DRAFT_KEY));
@@ -75,23 +106,23 @@
     try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch (e) { /* egal */ }
   }
 
-  async function refresh() { workouts = await Storage.getWorkouts(); }
+  async function refresh() {
+    [workouts, exercises] = await Promise.all([Storage.getWorkouts(), Storage.getExercises()]);
+    exercises.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    exById = new Map(exercises.map(e => [e.id, e]));
+  }
 
-  const exerciseNames = () => {
-    const seen = new Map();
-    for (const w of workouts) for (const ex of w.exercises) {
-      const k = normName(ex.name);
-      if (!seen.has(k)) seen.set(k, ex.name);
-    }
-    return [...seen.values()].sort((a, b) => a.localeCompare(b, 'de'));
-  };
+  const exName = id => (exById.get(id) || { name: '(gelöscht)' }).name;
+  const exCategory = id => (exById.get(id) || { category: DEFAULT_CATEGORY }).category;
+
+  // Alle Sätze einer Übung in einem Training
+  const setsOf = (w, id) => w.exercises.filter(e => e.exerciseId === id).flatMap(e => e.sets);
 
   // Letztes gespeichertes Training mit dieser Übung
-  function lastPerformed(name) {
-    const key = normName(name);
+  function lastPerformed(id) {
     for (const w of workouts) {
-      const ex = w.exercises.find(e => normName(e.name) === key);
-      if (ex && ex.sets.length) return { date: w.date, sets: ex.sets };
+      const sets = setsOf(w, id);
+      if (sets.length) return { date: w.date, sets };
     }
     return null;
   }
@@ -109,6 +140,49 @@
   }
 
   const e1rm = (weight, reps) => weight * (1 + reps / 30); // Epley-Formel
+
+  /* ---------- Übungen anlegen ---------- */
+
+  // Liefert die Übung zum Namen: vorhandene (auch bei anderer Schreibweise) oder eine neue.
+  async function ensureExercise(name, category) {
+    const clean = cleanName(name);
+    const key = normKey(clean);
+    const existing = exercises.find(e => normKey(e.name) === key);
+    if (existing) return existing.id;
+    const ex = { id: Storage.newId(), name: clean, category: CATEGORIES.includes(category) ? category : DEFAULT_CATEGORY };
+    await Storage.saveExercise(ex);
+    await refresh();
+    return ex.id;
+  }
+
+  // Neue Übung aus dem Formular: schützt vor Doppelungen und Tippfehlern.
+  async function createExercise(rawName, category) {
+    const name = cleanName(rawName);
+    if (!name) { toast('Bitte einen Namen eingeben.'); return null; }
+    const key = normKey(name);
+
+    const same = exercises.find(e => normKey(e.name) === key);
+    if (same) {
+      toast(`„${same.name}“ gab es schon (${same.category}) – die vorhandene Übung wird verwendet.`);
+      return same.id;
+    }
+    if (key.length >= 4) {
+      const limit = key.length >= 9 ? 2 : 1;
+      const similar = exercises.find(e => {
+        const k = normKey(e.name);
+        return Math.min(k.length, key.length) >= 4 && editDistance(k, key) <= limit;
+      });
+      if (similar && confirm(
+        `Es gibt schon eine ähnliche Übung: „${similar.name}“ (${similar.category}).\n\n` +
+        `OK = diese vorhandene Übung verwenden\nAbbrechen = „${name}“ trotzdem neu anlegen`)) {
+        return similar.id;
+      }
+    }
+    const ex = { id: Storage.newId(), name, category };
+    await Storage.saveExercise(ex);
+    await refresh();
+    return ex.id;
+  }
 
   /* ---------- Pausentimer ---------- */
   let timerEnd = 0;
@@ -159,23 +233,24 @@
   document.addEventListener('visibilitychange', () => { if (timerInt) tick(); });
 
   /* ---------- Tab: Training ---------- */
-  function addExercise(name) {
-    const last = lastPerformed(name);
+  function addExerciseToDraft(id) {
+    const last = lastPerformed(id);
     const first = last ? last.sets[0] : { weight: '', reps: '' };
-    draft.exercises.push({ name, sets: [{ weight: first.weight, reps: first.reps }] });
+    draft.exercises.push({ exerciseId: id, sets: [{ weight: first.weight, reps: first.reps }] });
     saveDraft();
     renderTrain();
   }
 
   function exerciseCard(ex, i) {
-    const last = lastPerformed(ex.name);
+    const last = lastPerformed(ex.exerciseId);
+    const name = exName(ex.exerciseId);
     const card = h('div', { class: 'card' });
     card.append(h('div', { class: 'row between' },
-      h('h2', {}, ex.name),
+      h('div', {}, h('h2', {}, name), h('span', { class: 'tag' }, exCategory(ex.exerciseId))),
       h('button', {
         class: 'icon', type: 'button', 'aria-label': 'Übung entfernen',
         onclick: () => {
-          if (confirm(`„${ex.name}“ aus diesem Training entfernen?`)) {
+          if (confirm(`„${name}“ aus diesem Training entfernen?`)) {
             draft.exercises.splice(i, 1); saveDraft(); renderTrain();
           }
         }
@@ -213,6 +288,51 @@
     return card;
   }
 
+  // Karte "Übung hinzufügen": erst Kategorie, dann Übung aus der Liste (oder neu anlegen)
+  function addExerciseCard() {
+    const catSel = h('select', { 'aria-label': 'Kategorie' },
+      CATEGORIES.map(c => h('option', { value: c, selected: c === lastCategory() }, c)));
+    const exSel = h('select', { 'aria-label': 'Übung' });
+    const nameIn = h('input', {
+      type: 'text', placeholder: 'Name der neuen Übung', maxlength: '60',
+      autocapitalize: 'words', autocomplete: 'off', enterkeyhint: 'done', 'aria-label': 'Name der neuen Übung'
+    });
+
+    const createNew = async () => {
+      const id = await createExercise(nameIn.value, catSel.value);
+      if (id) addExerciseToDraft(id);
+    };
+    const newBox = h('div', { class: 'row newbox', hidden: true },
+      nameIn, h('button', { class: 'btn primary', type: 'button', onclick: createNew }, 'Anlegen'));
+    nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); createNew(); } });
+
+    const fillExercises = () => {
+      const inCat = exercises.filter(e => e.category === catSel.value);
+      exSel.replaceChildren(
+        h('option', { value: '' }, inCat.length ? 'Übung wählen …' : 'Noch keine Übungen hier'),
+        ...inCat.map(e => h('option', { value: e.id }, e.name)),
+        h('option', { value: '__new__' }, '＋ Neue Übung anlegen …'));
+      exSel.value = '';
+      newBox.hidden = true;
+    };
+    fillExercises();
+
+    catSel.addEventListener('change', () => {
+      try { localStorage.setItem(LASTCAT_KEY, catSel.value); } catch (e) { /* egal */ }
+      fillExercises();
+    });
+    exSel.addEventListener('change', () => {
+      if (exSel.value === '__new__') { newBox.hidden = false; nameIn.focus(); }
+      else if (exSel.value) addExerciseToDraft(exSel.value);
+    });
+
+    return h('div', { class: 'card' },
+      h('h3', {}, 'Übung hinzufügen'),
+      h('label', { class: 'field' }, 'Kategorie', catSel),
+      h('label', { class: 'field' }, 'Übung', exSel),
+      newBox);
+  }
+
   function timerCard() {
     return h('div', { class: 'card' },
       h('h3', {}, 'Pausentimer'),
@@ -223,7 +343,7 @@
   }
 
   async function finishWorkout() {
-    const exercises = [];
+    const list = [];
     for (const ex of draft.exercises) {
       const sets = [];
       for (const s of ex.sets) {
@@ -231,10 +351,10 @@
         const weight = toNum(s.weight) ?? 0; // leer = Körpergewicht → 0
         if (reps && reps > 0 && weight >= 0) sets.push({ weight, reps });
       }
-      if (sets.length) exercises.push({ name: ex.name, sets });
+      if (sets.length && exById.has(ex.exerciseId)) list.push({ exerciseId: ex.exerciseId, sets });
     }
-    if (!exercises.length) { toast('Trage mindestens einen Satz mit Wiederholungen ein.'); return; }
-    await Storage.saveWorkout({ id: draft.id, date: draft.date, exercises });
+    if (!list.length) { toast('Trage mindestens einen Satz mit Wiederholungen ein.'); return; }
+    await Storage.saveWorkout({ id: draft.id, date: draft.date, exercises: list });
     draft = newDraft();
     saveDraft();
     await refresh();
@@ -260,21 +380,7 @@
         }))));
 
     draft.exercises.forEach((ex, i) => v.append(exerciseCard(ex, i)));
-
-    const input = h('input', {
-      type: 'text', list: 'exlist', placeholder: 'Übung, z. B. Kniebeuge',
-      autocomplete: 'off', autocapitalize: 'words', enterkeyhint: 'done', 'aria-label': 'Übungsname'
-    });
-    const add = () => {
-      const name = input.value.trim().slice(0, 80);
-      if (name) addExercise(name);
-    };
-    input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-    v.append(h('div', { class: 'card' },
-      h('h3', {}, 'Übung hinzufügen'),
-      h('div', { class: 'row' }, input, h('button', { class: 'btn primary', type: 'button', onclick: add }, 'Hinzufügen')),
-      h('datalist', { id: 'exlist' }, exerciseNames().map(n => h('option', { value: n })))));
-
+    v.append(addExerciseCard());
     v.append(timerCard());
 
     v.append(h('div', { class: 'actions' },
@@ -286,8 +392,8 @@
   function repeatWorkout(w) {
     if (draft.exercises.length && !confirm('Das aktuelle, noch nicht gespeicherte Training wird ersetzt. Fortfahren?')) return;
     draft = {
-      id: uid(), date: todayStr(),
-      exercises: w.exercises.map(ex => ({ name: ex.name, sets: ex.sets.map(s => ({ weight: s.weight, reps: s.reps })) }))
+      id: Storage.newId(), date: todayStr(),
+      exercises: w.exercises.map(ex => ({ exerciseId: ex.exerciseId, sets: ex.sets.map(s => ({ weight: s.weight, reps: s.reps })) }))
     };
     saveDraft();
     show('train');
@@ -304,7 +410,9 @@
     for (const w of workouts) {
       v.append(h('div', { class: 'card wk' },
         h('div', { class: 'date' }, fmtDate(w.date)),
-        h('ul', {}, w.exercises.map(ex => h('li', {}, h('b', {}, ex.name), h('span', {}, summarize(ex.sets))))),
+        h('ul', {}, w.exercises.map(ex => h('li', {},
+          h('b', {}, exName(ex.exerciseId), ' ', h('span', { class: 'tag' }, exCategory(ex.exerciseId))),
+          h('span', {}, summarize(ex.sets))))),
         h('div', { class: 'btns' },
           h('button', { class: 'btn small', type: 'button', onclick: () => repeatWorkout(w) }, 'Wiederholen'),
           h('button', {
@@ -328,14 +436,13 @@
     return el;
   }
 
-  function seriesFor(name) {
-    const key = normName(name);
+  function seriesFor(id) {
     const pts = [];
     for (const w of [...workouts].reverse()) { // älteste zuerst
-      const ex = w.exercises.find(e => normName(e.name) === key);
-      if (!ex) continue;
+      const sets = setsOf(w, id);
+      if (!sets.length) continue;
       let max = 0, best = 0;
-      for (const s of ex.sets) {
+      for (const s of sets) {
         max = Math.max(max, s.weight);
         best = Math.max(best, e1rm(s.weight, s.reps));
       }
@@ -374,19 +481,30 @@
   function renderProgress() {
     const v = $('#view');
     v.replaceChildren();
-    const names = exerciseNames();
-    if (!names.length) {
+
+    const used = new Set();
+    workouts.forEach(w => w.exercises.forEach(e => used.add(e.exerciseId)));
+    const usable = exercises.filter(e => used.has(e.id));
+    if (!usable.length) {
       v.append(h('p', { class: 'empty' }, 'Sobald du Trainings gespeichert hast, siehst du hier deinen Fortschritt.'));
       return;
     }
-    if (!names.some(n => normName(n) === normName(progressExercise))) progressExercise = names[0];
+    if (!used.has(progressExerciseId) || !exById.has(progressExerciseId)) {
+      const firstCat = CATEGORIES.find(c => usable.some(e => e.category === c));
+      progressExerciseId = usable.find(e => e.category === firstCat).id;
+    }
 
     const select = h('select', {
       'aria-label': 'Übung wählen',
-      onchange: e => { progressExercise = e.target.value; renderProgress(); }
-    }, names.map(n => h('option', { value: n, selected: normName(n) === normName(progressExercise) }, n)));
+      onchange: e => { progressExerciseId = e.target.value; renderProgress(); }
+    }, CATEGORIES.map(cat => {
+      const items = usable.filter(e => e.category === cat);
+      return items.length
+        ? h('optgroup', { label: cat }, items.map(e => h('option', { value: e.id, selected: e.id === progressExerciseId }, e.name)))
+        : null;
+    }));
 
-    const pts = seriesFor(progressExercise);
+    const pts = seriesFor(progressExerciseId);
     const card = h('div', { class: 'card' }, select,
       h('div', { class: 'seg' },
         h('button', { class: 'btn' + (progressMetric === 'max' ? ' active' : ''), type: 'button', onclick: () => { progressMetric = 'max'; renderProgress(); } }, 'Max. Gewicht'),
@@ -405,7 +523,98 @@
     v.append(card);
   }
 
-  /* ---------- Tab: Mehr (Backup, Einstellungen) ---------- */
+  /* ---------- Tab: Mehr ---------- */
+
+  // Dialog zum Umbenennen, Verschieben, Zusammenführen und Löschen einer Übung
+  function openExerciseDialog(ex) {
+    const usage = workouts.filter(w => w.exercises.some(e => e.exerciseId === ex.id)).length;
+    const dlg = h('dialog', { class: 'dlg' });
+    const nameIn = h('input', { type: 'text', value: ex.name, maxlength: '60', 'aria-label': 'Name' });
+    const catIn = h('select', { 'aria-label': 'Kategorie' },
+      CATEGORIES.map(c => h('option', { value: c, selected: c === ex.category }, c)));
+    const others = exercises.filter(o => o.id !== ex.id);
+    const mergeSel = h('select', { 'aria-label': 'Zusammenführen mit' },
+      h('option', { value: '' }, '– andere Übung wählen –'),
+      others.map(o => h('option', { value: o.id }, `${o.name} (${o.category})`)));
+
+    const done = async msg => {
+      await refresh();
+      dlg.close();
+      renderSettings();
+      if (msg) toast(msg);
+    };
+
+    const save = async () => {
+      const name = cleanName(nameIn.value);
+      if (!name) { alert('Bitte einen Namen eingeben.'); return; }
+      const clash = others.find(o => normKey(o.name) === normKey(name));
+      if (clash) {
+        alert(`„${clash.name}“ (${clash.category}) gibt es schon.\nWenn es dieselbe Übung ist, nutze unten „Zusammenführen“.`);
+        return;
+      }
+      await Storage.saveExercise({ id: ex.id, name, category: catIn.value });
+      await done('Gespeichert ✓');
+    };
+
+    const merge = async () => {
+      const target = exById.get(mergeSel.value);
+      if (!target) { toast('Bitte zuerst die Ziel-Übung wählen.'); return; }
+      if (!confirm(`Alle Sätze von „${ex.name}“ (${usage} Training${usage === 1 ? '' : 'e'}) werden zu „${target.name}“ übernommen und „${ex.name}“ wird entfernt.\n\nDas lässt sich nicht rückgängig machen. Fortfahren?`)) return;
+      await Storage.mergeExercises(ex.id, target.id);
+      draft.exercises.forEach(d => { if (d.exerciseId === ex.id) d.exerciseId = target.id; });
+      saveDraft();
+      await done('Zusammengeführt ✓');
+    };
+
+    const remove = async () => {
+      if (usage > 0) {
+        alert(`„${ex.name}“ wird noch in ${usage} Training${usage === 1 ? '' : 's'} verwendet und kann deshalb nicht gelöscht werden.\n\nFühre sie stattdessen mit einer anderen Übung zusammen.`);
+        return;
+      }
+      if (!confirm(`„${ex.name}“ löschen?`)) return;
+      await Storage.deleteExercise(ex.id);
+      draft.exercises = draft.exercises.filter(d => d.exerciseId !== ex.id);
+      saveDraft();
+      await done('Übung gelöscht');
+    };
+
+    dlg.append(
+      h('h2', {}, 'Übung bearbeiten'),
+      h('label', { class: 'field' }, 'Name', nameIn),
+      h('label', { class: 'field' }, 'Kategorie', catIn),
+      h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Speichern'),
+      h('hr'),
+      h('p', { class: 'hint' }, 'Falsch geschrieben oder doppelt angelegt? Übernimm alle Sätze dieser Übung in eine andere:'),
+      mergeSel,
+      h('button', { class: 'btn', type: 'button', onclick: merge }, 'Zusammenführen'),
+      h('hr'),
+      h('button', { class: 'btn danger', type: 'button', onclick: remove }, 'Löschen'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Schließen'));
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
+  function manageExercisesCard() {
+    const card = h('div', { class: 'card' }, h('h3', {}, 'Übungen verwalten'));
+    if (!exercises.length) {
+      card.append(h('p', { class: 'hint' }, 'Noch keine Übungen. Lege sie im Tab „Training“ an.'));
+      return card;
+    }
+    card.append(h('p', { class: 'hint' }, 'Tippe auf eine Übung, um sie umzubenennen, die Kategorie zu ändern oder sie mit einer anderen zusammenzuführen.'));
+    for (const cat of CATEGORIES) {
+      const items = exercises.filter(e => e.category === cat);
+      if (!items.length) continue;
+      card.append(h('div', { class: 'group' }, cat),
+        ...items.map(e => {
+          const n = workouts.filter(w => w.exercises.some(x => x.exerciseId === e.id)).length;
+          return h('button', { class: 'exrow', type: 'button', onclick: () => openExerciseDialog(e) },
+            h('span', {}, e.name), h('span', { class: 'muted' }, `${n}×`));
+        }));
+    }
+    return card;
+  }
+
   async function doExport() {
     const data = await Storage.exportAll();
     const name = `lift-tracker-${todayStr()}.json`;
@@ -426,7 +635,7 @@
       const data = JSON.parse(await file.text());
       const n = await Storage.importAll(data);
       await refresh();
-      toast(`${n} Training${n === 1 ? '' : 'e'} importiert ✓`);
+      toast(`${n} Training${n === 1 ? '' : 's'} importiert ✓`);
       renderSettings();
     } catch (e) {
       alert('Import fehlgeschlagen: ' + (e && e.message ? e.message : e));
@@ -440,6 +649,8 @@
       type: 'file', accept: '.json,application/json', hidden: true,
       onchange: e => { const f = e.target.files[0]; if (f) doImport(f); e.target.value = ''; }
     });
+
+    v.append(manageExercisesCard());
 
     v.append(h('div', { class: 'card' },
       h('h3', {}, 'Backup'),
@@ -470,9 +681,10 @@
       h('button', {
         class: 'btn danger', type: 'button',
         onclick: async () => {
-          if (!confirm('ALLE gespeicherten Trainings unwiderruflich löschen?')) return;
+          if (!confirm('ALLE gespeicherten Trainings und Übungen unwiderruflich löschen?')) return;
           if (!confirm('Wirklich sicher? Ohne Backup sind die Daten weg.')) return;
           await Storage.deleteAll();
+          draft = newDraft(); saveDraft();
           await refresh();
           toast('Alle Daten gelöscht');
           renderSettings();
@@ -485,7 +697,6 @@
   const RENDER = { train: renderTrain, history: renderHistory, progress: renderProgress, settings: renderSettings };
 
   function show(tab) {
-    currentTab = tab;
     $('#title').textContent = TITLES[tab];
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
     RENDER[tab]();
@@ -494,23 +705,31 @@
   document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));
 
   /* ---------- Start ---------- */
+
+  // Ein angefangenes Training aus der alten App-Version enthält Übungsnamen statt IDs.
+  async function migrateDraft() {
+    let changed = false;
+    for (const ex of draft.exercises) {
+      if (!ex.exerciseId && typeof ex.name === 'string') {
+        ex.exerciseId = await ensureExercise(ex.name, DEFAULT_CATEGORY);
+        delete ex.name;
+        changed = true;
+      }
+    }
+    const before = draft.exercises.length;
+    draft.exercises = draft.exercises.filter(ex => exById.has(ex.exerciseId));
+    if (changed || draft.exercises.length !== before) saveDraft();
+  }
+
   (async function init() {
     try {
       await refresh();
+      await migrateDraft();
     } catch (e) {
+      console.error(e);
       alert('Der lokale Speicher ist nicht verfügbar (privater Modus?). Die App kann Daten so nicht speichern.');
     }
     show('train');
     Storage.requestPersistence();
-
-    if ('serviceWorker' in navigator) {
-      // Wenn eine neue Version übernimmt, einmal neu laden (Entwurf bleibt erhalten).
-      const hadController = !!navigator.serviceWorker.controller;
-      let reloading = false;
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (hadController && !reloading) { reloading = true; location.reload(); }
-      });
-      navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service Worker:', err));
-    }
   })();
 })();
