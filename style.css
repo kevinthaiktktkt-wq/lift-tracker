@@ -227,3 +227,23 @@ dialog.dlg::backdrop { background: rgba(0, 0, 0, .65); }
   padding: 10px 14px; cursor: pointer; text-transform: uppercase; letter-spacing: .03em;
 }
 #undo button:active { background: rgba(0, 0, 0, .08); }
+
+/* Übungssuche mit Vorschlägen */
+input[type=search] { -webkit-appearance: none; appearance: none; }
+.suggest {
+  margin: -2px 0 12px; max-height: 290px; overflow-y: auto;
+  background: var(--card2); border: 1px solid rgba(59, 130, 246, .5); border-radius: 12px;
+}
+.suggest[hidden] { display: none; }
+.sugg {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font: inherit; color: var(--text); text-align: left;
+  background: none; border: 0; border-top: 1px solid var(--line);
+  padding: 12px; cursor: pointer;
+}
+.sugg:first-child { border-top: 0; }
+.sugg:active { background: rgba(59, 130, 246, .2); }
+.sugg .tag { margin: 0; flex: none; }
+.sugg.new .sname { color: #93c5fd; font-weight: 600; }
+.or { display: flex; align-items: center; gap: 10px; margin: 6px 0 12px; color: #93a9cf; font-size: 13px; }
+.or::before, .or::after { content: ''; flex: 1; border-top: 1px solid rgba(59, 130, 246, .35); }

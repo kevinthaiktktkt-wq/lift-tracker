@@ -68,12 +68,17 @@
   function editDistance(a, b) {
     if (!a.length) return b.length;
     if (!b.length) return a.length;
+    let prev2 = null;
     let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
     for (let i = 1; i <= a.length; i++) {
       const cur = [i];
       for (let j = 1; j <= b.length; j++) {
-        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        // zwei vertauschte Nachbarbuchstaben ("ie" ↔ "ei") zählen nur als ein Fehler
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2] + 1);
+        cur[j] = v;
       }
+      prev2 = prev;
       prev = cur;
     }
     return prev[b.length];
@@ -185,6 +190,46 @@
     await Storage.saveExercise(ex);
     await refresh();
     return ex.id;
+  }
+
+  /* ---------- Suche nach Übungen ---------- */
+
+  // Findet Übungen zu einem Suchtext. Alle Wörter der Eingabe müssen passen:
+  //  - Wortanfang ("press" findet "Incline Bench Press")   → bester Treffer
+  //  - irgendwo im Namen                                   → guter Treffer
+  //  - kleiner Tippfehler ("inclien" findet "Incline")     → schwächerer Treffer
+  function searchExercises(query) {
+    const tokens = query.trim().split(/\s+/).map(normKey).filter(Boolean);
+    if (!tokens.length) return [];
+    const scored = [];
+    for (const e of exercises) {
+      const key = normKey(e.name);
+      const words = e.name.split(/[\s\-_.\/()]+/).map(normKey).filter(Boolean);
+      let score = 0;
+      let ok = true;
+      for (const t of tokens) {
+        if (words.some(w => w.startsWith(t))) continue;
+        if (key.includes(t)) { score += 2; continue; }
+        const limit = t.length >= 8 ? 2 : 1;
+        if (t.length >= 4 && words.some(w => Math.min(editDistance(t, w), editDistance(t, w.slice(0, t.length))) <= limit)) { score += 3; continue; }
+        ok = false;
+        break;
+      }
+      if (ok) {
+        if (key.startsWith(tokens.join(''))) score -= 1; // Name beginnt genau mit der Eingabe
+        scored.push({ e, score });
+      }
+    }
+    scored.sort((a, b) => a.score - b.score || a.e.name.localeCompare(b.e.name, 'de'));
+    return scored.map(x => x.e);
+  }
+
+  // Scrollt so, dass `el` nicht hinter der Bildschirmtastatur verschwindet (wichtig auf dem iPhone)
+  function keepVisible(el) {
+    const vv = window.visualViewport;
+    const visibleBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+    const overflow = el.getBoundingClientRect().bottom - visibleBottom + 12;
+    if (overflow > 0) window.scrollBy({ top: overflow, behavior: 'smooth' });
   }
 
   /* ---------- Pausentimer ---------- */
@@ -310,6 +355,42 @@
       nameIn, h('button', { class: 'btn add solid', type: 'button', onclick: createNew }, 'Anlegen'));
     nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); createNew(); } });
 
+    // --- Suchfeld mit Vorschlägen: Tippen → Liste → Antippen fügt die Übung sofort hinzu
+    const searchIn = h('input', {
+      type: 'search', placeholder: 'z. B. Incline …', autocomplete: 'off', autocorrect: 'off',
+      autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search',
+      role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-label': 'Übung suchen'
+    });
+    const results = h('div', { class: 'suggest', role: 'listbox', hidden: true });
+
+    const createFromSearch = async text => {
+      const id = await createExercise(text, catSel.value);
+      if (id) addExerciseToDraft(id);
+    };
+    const renderSuggestions = () => {
+      const text = cleanName(searchIn.value);
+      results.replaceChildren();
+      if (text) {
+        for (const e of searchExercises(text)) {
+          results.append(h('button', { class: 'sugg', type: 'button', role: 'option', onclick: () => addExerciseToDraft(e.id) },
+            h('span', { class: 'sname' }, e.name), h('span', { class: 'tag' }, e.category)));
+        }
+        // Gibt es genau diesen Namen noch nicht, kann man ihn direkt neu anlegen
+        if (!exercises.some(e => normKey(e.name) === normKey(text))) {
+          results.append(h('button', { class: 'sugg new', type: 'button', role: 'option', onclick: () => createFromSearch(text) },
+            h('span', { class: 'sname' }, `＋ „${text}“ neu anlegen`), h('span', { class: 'tag' }, catSel.value)));
+        }
+      }
+      results.hidden = !results.children.length;
+      searchIn.setAttribute('aria-expanded', String(!results.hidden));
+      if (!results.hidden) keepVisible(results);
+    };
+    searchIn.addEventListener('input', renderSuggestions);
+    searchIn.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); const first = results.querySelector('.sugg'); if (first) first.click(); }
+      else if (e.key === 'Escape') { searchIn.value = ''; renderSuggestions(); }
+    });
+
     const fillExercises = () => {
       const inCat = exercises.filter(e => e.category === catSel.value);
       exSel.replaceChildren(
@@ -324,6 +405,7 @@
     catSel.addEventListener('change', () => {
       try { localStorage.setItem(LASTCAT_KEY, catSel.value); } catch (e) { /* egal */ }
       fillExercises();
+      renderSuggestions(); // "neu anlegen in …" zeigt die neue Kategorie
     });
     exSel.addEventListener('change', () => {
       if (exSel.value === '__new__') { newBox.hidden = false; nameIn.focus(); }
@@ -331,6 +413,9 @@
     });
 
     return h('div', { class: 'card addcard' },
+      h('label', { class: 'field' }, 'Übung suchen', searchIn),
+      results,
+      h('div', { class: 'or' }, 'oder aus der Liste wählen'),
       h('label', { class: 'field' }, 'Kategorie', catSel),
       h('label', { class: 'field' }, 'Übung', exSel),
       newBox);
@@ -434,7 +519,7 @@
       h('div', { class: 'section-head' },
         h('div', {},
           h('h2', { class: 'section-title' }, 'Übung hinzufügen'),
-          h('div', { class: 'section-sub' }, 'Erst Kategorie, dann Übung wählen'))),
+          h('div', { class: 'section-sub' }, 'Suchen oder aus der Liste wählen'))),
       addExerciseCard()));
 
     // Bereich 3: Pause und Abschluss
