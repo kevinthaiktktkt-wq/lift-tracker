@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111418">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Lifts">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <title>Lift Tracker</title>
+</head>
+<body>
+  <header><h1 id="title">Training</h1></header>
+  <main id="view"></main>
+
+  <div id="timer" hidden>
+    <span class="timer-label">Pause</span>
+    <span id="timerText" class="timer-text">0:00</span>
+    <button id="timerAdd" class="btn small" type="button">+15 s</button>
+    <button id="timerStop" class="btn small" type="button">Stopp</button>
+  </div>
+
+  <nav id="tabs">
+    <button type="button" data-tab="train" class="active"><span>🏋️</span>Training</button>
+    <button type="button" data-tab="history" ><span>📅</span>Verlauf</button>
+    <button type="button" data-tab="progress"><span>📈</span>Fortschritt</button>
+    <button type="button" data-tab="settings"><span>⚙️</span>Mehr</button>
+  </nav>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="storage.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
