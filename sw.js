@@ -6,7 +6,7 @@
  * (z. B. 'v2'). Nur dann erkennt der Browser, dass es eine neue Version gibt,
  * und lädt alles neu.
  */
-const VERSION = 'v9';
+const VERSION = 'v10';
 const CACHE = 'lift-tracker-' + VERSION;
 
 // Pfade sind relativ zu dieser Datei, damit es auch unter /REPONAME/ funktioniert.

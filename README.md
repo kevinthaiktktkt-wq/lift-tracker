@@ -62,3 +62,9 @@ Sonst merkt der Browser nicht, dass es eine neue Version gibt, und zeigt weiter 
 - Dieselbe Übung in zwei Gyms (oder Standard und Gym) zählt als **eigene Übung**: eigener Verlauf, eigener Fortschritt, nichts wird vermischt.
 - Das gewählte Gym gehört zum laufenden Training. Ein neues Training beginnt wieder mit „Standard“.
 - Unter *Mehr → Übungen verwalten* kannst du das Gym einer Übung nachträglich ändern.
+
+## Version 10
+- Übungen ohne Gym zeigen das Schild **Standard**. Jedes Gym hat eine eigene Farbe (automatisch vergeben).
+- Unter *Mehr → Gyms* kannst du ein Gym umbenennen und ihm eine Farbe geben. Die Farben liegen nur auf diesem Gerät und sind nicht im Backup.
+- Das Satz-Menü (Tipp auf die Satznummer) hat nur noch Normal (N), Warm-up (W) und Drop-Set (D).
+- Einzelne Sätze löschst du mit **− Satz** (löscht den letzten Satz, mit Rückfrage). Das ✕ oben rechts entfernt die ganze Übung.

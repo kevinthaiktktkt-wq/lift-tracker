@@ -295,6 +295,16 @@ html.standalone, html.standalone body { touch-action: pan-x pan-y; }
 .opt .setbadge { display: flex; align-items: center; justify-content: center; cursor: inherit; }
 
 /* Gym-Schild: kleine Pille neben der Kategorie */
-.tag.gym { margin-left: 4px; color: #7dd3fc; background: rgba(56, 189, 248, .14); }
+.tag.gym { margin-left: 4px; }
 .sugg .tags { display: flex; gap: 4px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
 .exrow .tag.gym { margin-left: 8px; }
+
+/* Gym-Feld etwas abgesetzt, Standard-Schild, Farbwahl */
+.field.gymfield { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid rgba(59, 130, 246, .3); }
+.addcard .field.gymfield select { margin-top: 8px; }
+.tag.gym.std { color: var(--muted); background: var(--card2); box-shadow: none; }
+.setbtns { gap: 8px; margin-top: 4px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.swatch { width: 40px; height: 40px; border-radius: 50%; border: 3px solid transparent; padding: 0; }
+.swatch.active { border-color: #fff; box-shadow: 0 0 0 2px rgba(255, 255, 255, .25); }
+.exrow > span > .tag.gym:first-child { margin-left: 0; }

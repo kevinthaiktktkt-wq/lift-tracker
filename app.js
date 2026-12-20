@@ -159,10 +159,29 @@
     if (a) names.set(normKey(a), a);
     return [...names.values()].sort((x, y) => x.localeCompare(y, 'de'));
   };
-  // Kleine Schilder: Kategorie und (falls vorhanden) Gym
+  // Farben der Gyms: automatisch vergeben (jedes neue Gym bekommt eine noch freie Farbe), später änderbar
+  const GYM_COLORS = ['#38bdf8', '#4ade80', '#f472b6', '#a78bfa', '#facc15', '#2dd4bf', '#fb7185'];
+  const GYMCOLOR_KEY = 'lift-tracker-gymcolors';
+  let gymColors = (() => { try { return JSON.parse(localStorage.getItem(GYMCOLOR_KEY)) || {}; } catch (e) { return {}; } })();
+  const saveGymColors = () => { try { localStorage.setItem(GYMCOLOR_KEY, JSON.stringify(gymColors)); } catch (e) { /* egal */ } };
+  function gymColor(name) {
+    const k = normKey(name);
+    if (!gymColors[k]) {
+      const used = new Set(Object.values(gymColors));
+      gymColors[k] = GYM_COLORS.find(c => !used.has(c)) || GYM_COLORS[Object.keys(gymColors).length % GYM_COLORS.length];
+      saveGymColors();
+    }
+    return gymColors[k];
+  }
+  const gymTag = name => {
+    if (!name) return h('span', { class: 'tag gym std' }, 'Standard');
+    const c = gymColor(name);
+    return h('span', { class: 'tag gym', style: `color:${c};background:${c}26;box-shadow:inset 0 0 0 1px ${c}66` }, name);
+  };
+  // Kleine Schilder: Kategorie und Gym (ohne Gym steht dort "Standard")
   const exTags = e => [
     h('span', { class: 'tag' }, e.category || DEFAULT_CATEGORY),
-    e.gym ? h('span', { class: 'tag gym' }, e.gym) : null
+    gymTag(e.gym)
   ];
 
   // Alle Sätze einer Übung in einem Training
@@ -393,7 +412,7 @@
     return dlg;
   }
 
-  // Tipp auf die Satznummer: Art des Satzes wählen oder den Satz löschen
+  // Tipp auf die Satznummer: Art des Satzes wählen
   function openSetMenu(ex, j) {
     const s = ex.sets[j];
     const current = SET_TYPES[s.type] ? s.type : 'normal';
@@ -406,12 +425,8 @@
             saveDraft(); dlg.close(); renderTrain();
           }
         },
-        h('span', { class: 'setbadge t-' + key }, t.letter || '1'),
-        h('span', { class: 'optlabel' }, h('b', {}, t.label), h('small', {}, t.desc))))),
-      h('button', {
-        class: 'btn danger', type: 'button',
-        onclick: () => { ex.sets.splice(j, 1); saveDraft(); dlg.close(); renderTrain(); }
-      }, 'Satz löschen'));
+        h('span', { class: 'setbadge t-' + key }, t.letter || 'N'),
+        h('span', { class: 'optlabel' }, h('b', {}, t.label), h('small', {}, t.desc))))));
   }
 
   // Tipp auf "RPE": Anstrengung des Satzes eintragen (6 bis 10, dazu 11 = Super Saiyan Mode)
@@ -442,7 +457,7 @@
       h('button', {
         class: 'icon', type: 'button', 'aria-label': 'Übung entfernen',
         onclick: () => {
-          if (confirm(`„${name}“ aus diesem Training entfernen?`)) {
+          if (confirm(`Die ganze Übung „${name}“ mit allen ${ex.sets.length} Sätzen aus diesem Training entfernen?`)) {
             draft.exercises.splice(i, 1); saveDraft(); renderTrain();
           }
         }
@@ -477,14 +492,26 @@
         }, s.rpe != null ? rpeText(s.rpe) : 'RPE')));
     });
 
-    card.append(h('button', {
-      class: 'btn add', type: 'button',
-      onclick: () => {
-        const prev = ex.sets[ex.sets.length - 1] || (last && firstWorkingSet(last.sets)) || { weight: '', reps: '' };
-        ex.sets.push({ weight: prev.weight, reps: prev.reps });
-        saveDraft(); renderTrain();
-      }
-    }, '+ Satz'));
+    card.append(h('div', { class: 'row setbtns' },
+      h('button', {
+        class: 'btn add', type: 'button',
+        onclick: () => {
+          const prev = ex.sets[ex.sets.length - 1] || (last && firstWorkingSet(last.sets)) || { weight: '', reps: '' };
+          ex.sets.push({ weight: prev.weight, reps: prev.reps });
+          saveDraft(); renderTrain();
+        }
+      }, '+ Satz'),
+      // Letzten Satz entfernen (mit Rückfrage). Nur sichtbar, wenn mehr als ein Satz da ist;
+      // die ganze Übung entfernt man mit dem ✕ oben rechts.
+      ex.sets.length > 1 ? h('button', {
+        class: 'btn danger', type: 'button',
+        onclick: async () => {
+          const n = ex.sets.length, s = ex.sets[n - 1];
+          const detail = (toNum(s.weight) != null || toNum(s.reps) != null) ? ` (${s.weight === '' ? '–' : s.weight} kg × ${s.reps === '' ? '–' : s.reps})` : '';
+          if (!await choose('Letzten Satz löschen?', `Satz ${n}${detail} wird aus diesem Training entfernt.`, 'Ja, Satz löschen', 'Nein, behalten')) return;
+          ex.sets.pop(); saveDraft(); renderTrain();
+        }
+      }, '− Satz') : null));
     return card;
   }
 
@@ -583,7 +610,7 @@
     });
 
     return h('div', { class: 'card addcard' },
-      h('label', { class: 'field' }, 'Gym', gymSel),
+      h('label', { class: 'field gymfield' }, 'Gym', gymSel),
       h('label', { class: 'field' }, 'Übung suchen', searchIn),
       results,
       h('div', { class: 'or' }, 'oder aus der Liste wählen'),
@@ -919,6 +946,71 @@
     dlg.showModal();
   }
 
+  // Gyms umbenennen und einfärben
+  function openGymDialog(name) {
+    const count = exercises.filter(e => normKey(e.gym) === normKey(name)).length;
+    let color = gymColor(name);
+    const dlg = h('dialog', { class: 'dlg' });
+    const nameIn = h('input', { type: 'text', value: name, maxlength: '60', 'aria-label': 'Name des Gyms', autocapitalize: 'words', autocomplete: 'off' });
+    const swatches = h('div', { class: 'swatches' }, GYM_COLORS.map(c =>
+      h('button', {
+        class: 'swatch' + (c === color ? ' active' : ''), type: 'button', style: `background:${c}`, 'aria-label': 'Farbe ' + c,
+        onclick: ev => {
+          color = c;
+          swatches.querySelectorAll('.swatch').forEach(b => b.classList.remove('active'));
+          ev.currentTarget.classList.add('active');
+        }
+      })));
+    const save = async () => {
+      const newName = cleanName(nameIn.value);
+      if (!newName) { alert('Bitte einen Namen eingeben.'); return; }
+      const sameName = normKey(newName) === normKey(name);
+      if (!sameName) {
+        // Umbenennen darf keine zwei gleichen Übungen im selben Gym erzeugen
+        const clash = exercises.find(e => normKey(e.gym) === normKey(name) &&
+          exercises.some(o => o.id !== e.id && exKey(o) === exKey({ name: e.name, gym: newName })));
+        if (clash) {
+          alert(`Das Gym „${newName}“ hat schon eine Übung „${clash.name}“.\nFühre die beiden Übungen zuerst unter „Übungen verwalten“ zusammen.`);
+          return;
+        }
+        for (const e of exercises.filter(e => normKey(e.gym) === normKey(name))) await Storage.saveExercise({ ...e, gym: newName });
+        if (normKey(draft.gym) === normKey(name)) { draft.gym = newName; saveDraft(); }
+        delete gymColors[normKey(name)];
+      }
+      gymColors[normKey(newName)] = color; saveGymColors();
+      await refresh();
+      dlg.close();
+      renderSettings();
+      toast('Gespeichert ✓');
+    };
+    dlg.append(
+      h('h2', {}, 'Gym bearbeiten'),
+      h('p', { class: 'hint' }, `${count} Übung${count === 1 ? '' : 'en'} in diesem Gym.`),
+      h('label', { class: 'field' }, 'Name', nameIn),
+      h('div', { class: 'field' }, 'Farbe', swatches),
+      h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Speichern'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Schließen'));
+    dlg.addEventListener('close', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
+  function gymsCard() {
+    const card = h('div', { class: 'card' }, h('h3', {}, 'Gyms'));
+    const list = gymList();
+    if (!list.length) {
+      card.append(h('p', { class: 'hint' }, 'Noch keine Gyms. Wähle im Tab „Training“ bei „Gym“ den Eintrag „＋ Neues Gym …“.'));
+      return card;
+    }
+    card.append(h('p', { class: 'hint' }, 'Tippe auf ein Gym, um es umzubenennen oder ihm eine andere Farbe zu geben.'));
+    for (const g of list) {
+      const n = exercises.filter(e => normKey(e.gym) === normKey(g)).length;
+      card.append(h('button', { class: 'exrow', type: 'button', onclick: () => openGymDialog(g) },
+        h('span', {}, gymTag(g)), h('span', { class: 'muted' }, `${n} Übung${n === 1 ? '' : 'en'}`)));
+    }
+    return card;
+  }
+
   function manageExercisesCard() {
     const card = h('div', { class: 'card' }, h('h3', {}, 'Übungen verwalten'));
     if (!exercises.length) {
@@ -933,7 +1025,7 @@
         ...items.map(e => {
           const n = workouts.filter(w => w.exercises.some(x => x.exerciseId === e.id)).length;
           return h('button', { class: 'exrow', type: 'button', onclick: () => openExerciseDialog(e) },
-            h('span', {}, e.name, e.gym ? h('span', { class: 'tag gym' }, e.gym) : null), h('span', { class: 'muted' }, `${n}×`));
+            h('span', {}, e.name, ' ', gymTag(e.gym)), h('span', { class: 'muted' }, `${n}×`));
         }));
     }
     return card;
@@ -974,6 +1066,7 @@
       onchange: e => { const f = e.target.files[0]; if (f) doImport(f); e.target.value = ''; }
     });
 
+    v.append(gymsCard());
     v.append(manageExercisesCard());
 
     v.append(h('div', { class: 'card' },
