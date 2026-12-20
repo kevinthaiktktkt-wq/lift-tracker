@@ -244,7 +244,7 @@
   function exerciseCard(ex, i) {
     const last = lastPerformed(ex.exerciseId);
     const name = exName(ex.exerciseId);
-    const card = h('div', { class: 'card' });
+    const card = h('div', { class: 'card ex' });
     card.append(h('div', { class: 'row between' },
       h('div', {}, h('h2', {}, name), h('span', { class: 'tag' }, exCategory(ex.exerciseId))),
       h('button', {
@@ -278,7 +278,7 @@
     });
 
     card.append(h('button', {
-      class: 'btn', type: 'button',
+      class: 'btn add', type: 'button',
       onclick: () => {
         const prev = ex.sets[ex.sets.length - 1] || (last && last.sets[0]) || { weight: '', reps: '' };
         ex.sets.push({ weight: prev.weight, reps: prev.reps });
@@ -303,7 +303,7 @@
       if (id) addExerciseToDraft(id);
     };
     const newBox = h('div', { class: 'row newbox', hidden: true },
-      nameIn, h('button', { class: 'btn primary', type: 'button', onclick: createNew }, 'Anlegen'));
+      nameIn, h('button', { class: 'btn add solid', type: 'button', onclick: createNew }, 'Anlegen'));
     nameIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); createNew(); } });
 
     const fillExercises = () => {
@@ -326,19 +326,18 @@
       else if (exSel.value) addExerciseToDraft(exSel.value);
     });
 
-    return h('div', { class: 'card' },
-      h('h3', {}, 'Übung hinzufügen'),
+    return h('div', { class: 'card addcard' },
       h('label', { class: 'field' }, 'Kategorie', catSel),
       h('label', { class: 'field' }, 'Übung', exSel),
       newBox);
   }
 
   function timerCard() {
-    return h('div', { class: 'card' },
+    return h('div', { class: 'card timercard' },
       h('h3', {}, 'Pausentimer'),
       h('div', { class: 'chips' },
         [60, 90, 120, 180, 300].map(sec =>
-          h('button', { class: 'btn', type: 'button', onclick: () => startTimer(sec) },
+          h('button', { class: 'btn timer', type: 'button', onclick: () => startTimer(sec) },
             sec < 120 ? `${sec} s` : `${sec / 60} min`))));
   }
 
@@ -362,30 +361,54 @@
     show('history');
   }
 
-  function discardDraft() {
-    if (!draft.exercises.length || confirm('Aktuelles Training wirklich verwerfen?')) {
-      draft = newDraft(); saveDraft(); renderTrain();
-    }
+  function cancelWorkout() {
+    if (!confirm('Training abbrechen?\n\nAlles, was du in diesem Training eingetragen hast, wird gelöscht. Es wird nichts gespeichert.')) return;
+    draft = newDraft();
+    saveDraft();
+    stopTimer(false);
+    renderTrain();
+    toast('Training abgebrochen');
   }
 
   function renderTrain() {
     const v = $('#view');
     v.replaceChildren();
 
-    v.append(h('div', { class: 'card' },
-      h('label', { class: 'row' }, 'Datum',
-        h('input', {
-          type: 'date', value: draft.date,
-          onchange: e => { draft.date = e.target.value || todayStr(); saveDraft(); }
-        }))));
+    const exCount = draft.exercises.length;
+    const setCount = draft.exercises.reduce((n, ex) => n + ex.sets.length, 0);
+    const summary = exCount
+      ? `${exCount} Übung${exCount === 1 ? '' : 'en'} · ${setCount} ${setCount === 1 ? 'Satz' : 'Sätze'}`
+      : 'Noch nichts eingetragen';
 
-    draft.exercises.forEach((ex, i) => v.append(exerciseCard(ex, i)));
-    v.append(addExerciseCard());
+    // Bereich 1: das Training, das gerade läuft
+    v.append(h('section', { class: 'section' },
+      h('div', { class: 'section-head' },
+        h('div', {},
+          h('h2', { class: 'section-title' }, 'Aktuelles Training'),
+          h('div', { class: 'section-sub' }, summary)),
+        exCount ? h('button', { class: 'btn small danger', type: 'button', onclick: cancelWorkout }, 'Training abbrechen') : null),
+      h('div', { class: 'card' },
+        h('label', { class: 'row' }, 'Datum',
+          h('input', {
+            type: 'date', value: draft.date,
+            onchange: e => { draft.date = e.target.value || todayStr(); saveDraft(); }
+          }))),
+      exCount
+        ? draft.exercises.map((ex, i) => exerciseCard(ex, i))
+        : h('div', { class: 'empty-train' }, 'Hier erscheinen deine Übungen.', h('br'), 'Füge unten die erste hinzu.')));
+
+    // Bereich 2: Übung hinzufügen
+    v.append(h('section', { class: 'section' },
+      h('div', { class: 'section-head' },
+        h('div', {},
+          h('h2', { class: 'section-title' }, 'Übung hinzufügen'),
+          h('div', { class: 'section-sub' }, 'Erst Kategorie, dann Übung wählen'))),
+      addExerciseCard()));
+
+    // Bereich 3: Pause und Abschluss
     v.append(timerCard());
-
     v.append(h('div', { class: 'actions' },
-      h('button', { class: 'btn primary big', type: 'button', disabled: !draft.exercises.length, onclick: finishWorkout }, 'Training speichern'),
-      draft.exercises.length ? h('button', { class: 'btn ghost', type: 'button', onclick: discardDraft }, 'Verwerfen') : null));
+      h('button', { class: 'btn primary big', type: 'button', disabled: !exCount, onclick: finishWorkout }, 'Training beenden & speichern')));
   }
 
   /* ---------- Tab: Verlauf ---------- */
