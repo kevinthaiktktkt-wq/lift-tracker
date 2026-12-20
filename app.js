@@ -85,6 +85,9 @@
   let exById = new Map();
   let progressExerciseId = ''; // gewählte Übung im Fortschritt-Tab
   let progressMetric = 'max';  // 'max' oder 'e1rm'
+  let undoSnapshot = null;     // Kopie des Trainings, das gerade abgebrochen wurde
+  let undoTimer = null;
+  const UNDO_MS = 8000;        // so lange bleibt "Rückgängig" sichtbar
 
   const LASTCAT_KEY = 'lift-tracker-lastcat';
   const lastCategory = () => {
@@ -234,6 +237,7 @@
 
   /* ---------- Tab: Training ---------- */
   function addExerciseToDraft(id) {
+    hideUndo(); // ein neues Training hat begonnen → das abgebrochene nicht mehr zurückholbar
     const last = lastPerformed(id);
     const first = last ? last.sets[0] : { weight: '', reps: '' };
     draft.exercises.push({ exerciseId: id, sets: [{ weight: first.weight, reps: first.reps }] });
@@ -361,14 +365,43 @@
     show('history');
   }
 
+  // Abbrechen: erst nachfragen, dann leeren – und für kurze Zeit "Rückgängig" anbieten.
   function cancelWorkout() {
     if (!confirm('Training abbrechen?\n\nAlles, was du in diesem Training eingetragen hast, wird gelöscht. Es wird nichts gespeichert.')) return;
+    undoSnapshot = JSON.parse(JSON.stringify(draft)); // Kopie VOR dem Leeren
     draft = newDraft();
     saveDraft();
     stopTimer(false);
     renderTrain();
-    toast('Training abgebrochen');
+    showUndo();
   }
+
+  function showUndo() {
+    clearTimeout(undoTimer);
+    $('#undo').hidden = false;
+    undoTimer = setTimeout(hideUndo, UNDO_MS);
+  }
+
+  function hideUndo() {
+    clearTimeout(undoTimer);
+    undoTimer = null;
+    undoSnapshot = null;
+    $('#undo').hidden = true;
+  }
+
+  function undoCancel() {
+    const snapshot = undoSnapshot;
+    hideUndo();
+    if (!snapshot) return;
+    if (draft.exercises.length) { toast('Rückgängig ist nicht mehr möglich.'); return; }
+    // Übungen, die inzwischen gelöscht wurden, nicht wiederherstellen
+    snapshot.exercises = snapshot.exercises.filter(ex => exById.has(ex.exerciseId));
+    draft = snapshot;
+    saveDraft();
+    show('train');
+    toast('Training wiederhergestellt ✓');
+  }
+  $('#undoBtn').addEventListener('click', undoCancel);
 
   function renderTrain() {
     const v = $('#view');
@@ -385,8 +418,7 @@
       h('div', { class: 'section-head' },
         h('div', {},
           h('h2', { class: 'section-title' }, 'Aktuelles Training'),
-          h('div', { class: 'section-sub' }, summary)),
-        exCount ? h('button', { class: 'btn small danger', type: 'button', onclick: cancelWorkout }, 'Training abbrechen') : null),
+          h('div', { class: 'section-sub' }, summary))),
       h('div', { class: 'card' },
         h('label', { class: 'row' }, 'Datum',
           h('input', {
@@ -408,12 +440,14 @@
     // Bereich 3: Pause und Abschluss
     v.append(timerCard());
     v.append(h('div', { class: 'actions' },
-      h('button', { class: 'btn primary big', type: 'button', disabled: !exCount, onclick: finishWorkout }, 'Training beenden & speichern')));
+      h('button', { class: 'btn primary big', type: 'button', disabled: !exCount, onclick: finishWorkout }, 'Training speichern'),
+      exCount ? h('button', { class: 'btn danger small cancel-btn', type: 'button', onclick: cancelWorkout }, 'Training abbrechen') : null));
   }
 
   /* ---------- Tab: Verlauf ---------- */
   function repeatWorkout(w) {
     if (draft.exercises.length && !confirm('Das aktuelle, noch nicht gespeicherte Training wird ersetzt. Fortfahren?')) return;
+    hideUndo();
     draft = {
       id: Storage.newId(), date: todayStr(),
       exercises: w.exercises.map(ex => ({ exerciseId: ex.exerciseId, sets: ex.sets.map(s => ({ weight: s.weight, reps: s.reps })) }))

@@ -206,4 +206,24 @@ dialog.dlg::backdrop { background: rgba(0, 0, 0, .65); }
 .card.timercard h3 { color: var(--timer); }
 .btn.timer { color: #5eead4; background: transparent; border-color: rgba(20, 184, 166, .5); }
 .section-title { white-space: nowrap; }
-.section-head .btn { font-size: 14px; padding: 6px 10px; }
+
+/* Unten im Training-Tab: Speichern groß, Abbrechen klein und mit Abstand */
+.cancel-btn { justify-self: center; margin-top: 16px; font-size: 14px; padding: 7px 16px; }
+
+/* "Rückgängig"-Leiste nach dem Abbrechen */
+#undo {
+  position: fixed; left: 12px; right: 12px; z-index: 21;
+  bottom: calc(var(--tabs-h) + env(safe-area-inset-bottom) + 10px);
+  max-width: 616px; margin: 0 auto;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: var(--text); color: var(--bg);
+  border-radius: 12px; padding: 8px 8px 8px 16px; font-weight: 600;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .5);
+}
+#undo[hidden] { display: none; }
+#undo button {
+  font: inherit; font-weight: 700; color: #c2410c;
+  background: transparent; border: 0; border-radius: 8px;
+  padding: 10px 14px; cursor: pointer; text-transform: uppercase; letter-spacing: .03em;
+}
+#undo button:active { background: rgba(0, 0, 0, .08); }
