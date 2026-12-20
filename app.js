@@ -150,7 +150,8 @@
 
   // Gym: leer = Standard (überall). Das gewählte Gym gehört zum laufenden Training (draft.gym).
   const activeGym = () => cleanName(draft.gym || '');
-  const inScope = e => !e.gym || normKey(e.gym) === normKey(activeGym());      // Standard-Übungen + Übungen des gewählten Gyms
+  // Standard (kein Gym gewählt) zeigt alle Übungen; ein gewähltes Gym zeigt Standard-Übungen + die dieses Gyms
+  const inScope = e => !activeGym() || !e.gym || normKey(e.gym) === normKey(activeGym());
   const withGym = e => e.gym ? `${e.name} · ${e.gym}` : e.name;                // Anzeigename mit Gym
   const gymList = () => {
     const names = new Map();
@@ -247,6 +248,31 @@
       document.body.append(dlg);
       dlg.showModal();
     });
+  }
+
+  // Notiz bearbeiten (mehrzeilig). Gibt den neuen Text zurück, oder null bei "Schließen".
+  function askNote(title, hint, value, canDelete) {
+    return new Promise(resolve => {
+      let answer = null;
+      const area = h('textarea', { rows: '4', maxlength: '300', placeholder: hint, 'aria-label': title }, value || '');
+      const dlg = h('dialog', { class: 'dlg' },
+        h('h2', {}, title), area,
+        h('button', { class: 'btn primary', type: 'button', onclick: () => { answer = area.value; dlg.close(); } }, 'Speichern'),
+        canDelete ? h('button', { class: 'btn danger', type: 'button', onclick: () => { answer = ''; dlg.close(); } }, 'Notiz löschen') : null,
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Schließen'));
+      dlg.addEventListener('close', () => { dlg.remove(); resolve(answer); });
+      document.body.append(dlg);
+      dlg.showModal();
+    });
+  }
+  async function editExerciseNote(id) {
+    const e = exById.get(id);
+    if (!e) return;
+    const text = await askNote(`Notiz: ${e.name}`, 'z. B. Sitz auf Stufe 4, Rückenlehne 2', e.note || '', !!e.note);
+    if (text == null) return;
+    await Storage.saveExercise({ ...e, note: text });
+    await refresh();
+    renderTrain();
   }
 
   // Eigene Texteingabe (window.prompt ist in installierten iPhone-Apps unzuverlässig)
@@ -452,8 +478,9 @@
     const last = lastPerformed(ex.exerciseId);
     const name = exName(ex.exerciseId);
     const card = h('div', { class: 'card ex' });
+    const exInfo = exById.get(ex.exerciseId) || { category: DEFAULT_CATEGORY };
     card.append(h('div', { class: 'row between' },
-      h('div', {}, h('h2', {}, name), ...exTags(exById.get(ex.exerciseId) || { category: DEFAULT_CATEGORY })),
+      h('div', {}, h('h2', {}, name), ...exTags(exInfo)),
       h('button', {
         class: 'icon', type: 'button', 'aria-label': 'Übung entfernen',
         onclick: () => {
@@ -463,6 +490,9 @@
         }
       }, '✕')));
     if (last) card.append(h('p', { class: 'hint' }, `Letztes Mal (${fmtShort(last.date)}): ${summarize(last.sets)}`));
+    card.append(exInfo.note
+      ? h('button', { class: 'exnote', type: 'button', onclick: () => editExerciseNote(ex.exerciseId), 'aria-label': 'Notiz bearbeiten' }, '📝 ', exInfo.note)
+      : h('button', { class: 'exnote empty', type: 'button', onclick: () => editExerciseNote(ex.exerciseId) }, '＋ Notiz'));
 
     let workNo = 0; // nur normale Sätze werden durchnummeriert, die anderen zeigen ihren Buchstaben
     ex.sets.forEach((s, j) => {
@@ -645,17 +675,30 @@
       if (sets.length && exById.has(ex.exerciseId)) list.push({ exerciseId: ex.exerciseId, sets });
     }
     if (!list.length) { toast('Trage mindestens einen Satz mit Wiederholungen ein.'); return; }
-    await Storage.saveWorkout({ id: draft.id, date: draft.date, exercises: list });
+    const wasEditing = !!draft.editing, id = draft.id;
+    const workout = { id, date: draft.date, exercises: list };
+    const note = cleanName(draft.note || '') ? String(draft.note).trim().slice(0, 500) : '';
+    if (note) workout.note = note;
+    await Storage.saveWorkout(workout);
     draft = newDraft();
     saveDraft();
     await refresh();
-    toast('Training gespeichert ✓');
+    // Neue Bestleistung in diesem Training?
+    const rec = computeRecords().get(id);
+    if (rec && rec.size) {
+      toast(`🏆 Neue Bestleistung: ${[...rec.keys()].map(exName).join(', ')}`);
+    } else {
+      toast(wasEditing ? 'Änderungen gespeichert ✓' : 'Training gespeichert ✓');
+    }
     show('history');
   }
 
   // Abbrechen: erst nachfragen, dann leeren – und für kurze Zeit "Rückgängig" anbieten.
   function cancelWorkout() {
-    if (!confirm('Training abbrechen?\n\nAlles, was du in diesem Training eingetragen hast, wird gelöscht. Es wird nichts gespeichert.')) return;
+    const msg = draft.editing
+      ? 'Bearbeitung abbrechen?\n\nDeine Änderungen werden verworfen. Das gespeicherte Training bleibt unverändert.'
+      : 'Training abbrechen?\n\nAlles, was du in diesem Training eingetragen hast, wird gelöscht. Es wird nichts gespeichert.';
+    if (!confirm(msg)) return;
     undoSnapshot = JSON.parse(JSON.stringify(draft)); // Kopie VOR dem Leeren
     draft = newDraft();
     saveDraft();
@@ -707,12 +750,17 @@
         h('div', {},
           h('h2', { class: 'section-title' }, 'Aktuelles Training'),
           h('div', { class: 'section-sub' }, summary))),
+      draft.editing ? h('div', { class: 'editbanner' }, `✏️ Du bearbeitest das Training vom ${fmtDate(draft.date)}. Beim Speichern wird es überschrieben.`) : null,
       h('div', { class: 'card' },
         h('label', { class: 'row' }, 'Datum',
           h('input', {
             type: 'date', value: draft.date,
             onchange: e => { draft.date = e.target.value || todayStr(); saveDraft(); }
-          }))),
+          })),
+        h('textarea', {
+          class: 'wknote-in', rows: '2', maxlength: '500', placeholder: 'Notiz zum Training (optional)', 'aria-label': 'Notiz zum Training',
+          oninput: e => { draft.note = e.target.value; saveDraft(); }
+        }, draft.note || '')),
       exCount
         ? draft.exercises.map((ex, i) => exerciseCard(ex, i))
         : h('div', { class: 'empty-train' }, 'Hier erscheinen deine Übungen.', h('br'), 'Füge unten die erste hinzu.')));
@@ -728,8 +776,8 @@
     // Bereich 3: Pause und Abschluss
     v.append(timerCard());
     v.append(h('div', { class: 'actions' },
-      h('button', { class: 'btn primary big', type: 'button', disabled: !exCount, onclick: finishWorkout }, 'Training speichern'),
-      exCount ? h('button', { class: 'btn danger small cancel-btn', type: 'button', onclick: cancelWorkout }, 'Training abbrechen') : null));
+      h('button', { class: 'btn primary big', type: 'button', disabled: !exCount, onclick: finishWorkout }, draft.editing ? 'Änderungen speichern' : 'Training speichern'),
+      exCount ? h('button', { class: 'btn danger small cancel-btn', type: 'button', onclick: cancelWorkout }, draft.editing ? 'Bearbeitung abbrechen' : 'Training abbrechen') : null));
   }
 
   /* ---------- Tab: Verlauf ---------- */
@@ -745,6 +793,44 @@
     toast('Training als Vorlage geladen');
   }
 
+  // Gespeichertes Training zum Bearbeiten öffnen: es landet im Tab "Training" und wird beim Speichern überschrieben
+  function editWorkout(w) {
+    if (draft.exercises.length && !confirm('Das aktuelle, noch nicht gespeicherte Training wird ersetzt. Fortfahren?')) return;
+    hideUndo();
+    draft = {
+      id: w.id, date: w.date, editing: true, note: w.note || '',
+      exercises: w.exercises.map(ex => ({ exerciseId: ex.exerciseId, sets: ex.sets.map(s => ({ ...s })) }))
+    };
+    saveDraft();
+    show('train');
+    toast('Training zum Bearbeiten geöffnet');
+  }
+
+  // Bestleistungen: pro Training und Übung "weight" (neues Bestgewicht) oder "e1rm" (neues geschätztes 1RM).
+  // Das allererste Training einer Übung ist keine "Bestleistung". Aufwärmsätze zählen nicht.
+  function computeRecords() {
+    const best = new Map();   // Übung -> bisher bestes Gewicht / 1RM
+    const result = new Map(); // Trainings-ID -> Map(Übungs-ID -> Art)
+    for (const w of [...workouts].reverse()) { // älteste zuerst
+      for (const ex of w.exercises) {
+        const sets = ex.sets.filter(s => s.type !== 'warmup' && s.weight > 0);
+        if (!sets.length) continue;
+        const max = Math.max(...sets.map(s => s.weight));
+        const est = Math.max(...sets.map(s => e1rm(s.weight, s.reps)));
+        const b = best.get(ex.exerciseId);
+        if (b) {
+          const kind = max > b.max ? 'weight' : (est > b.est + 0.01 ? 'e1rm' : null);
+          if (kind) {
+            if (!result.has(w.id)) result.set(w.id, new Map());
+            result.get(w.id).set(ex.exerciseId, kind);
+          }
+        }
+        best.set(ex.exerciseId, { max: Math.max(b ? b.max : 0, max), est: Math.max(b ? b.est : 0, est) });
+      }
+    }
+    return result;
+  }
+
   function renderHistory() {
     const v = $('#view');
     v.replaceChildren();
@@ -752,19 +838,27 @@
       v.append(h('p', { class: 'empty' }, 'Noch keine Trainings gespeichert.'));
       return;
     }
+    const records = computeRecords();
     for (const w of workouts) {
+      const rec = records.get(w.id);
       v.append(h('div', { class: 'card wk' },
         h('div', { class: 'date' }, fmtDate(w.date)),
+        w.note ? h('p', { class: 'wknote' }, '📝 ', w.note) : null,
         h('ul', {}, w.exercises.map(ex => h('li', {},
-          h('b', {}, exName(ex.exerciseId), ' ', ...exTags(exById.get(ex.exerciseId) || { category: DEFAULT_CATEGORY })),
+          h('b', {}, exName(ex.exerciseId), ' ', ...exTags(exById.get(ex.exerciseId) || { category: DEFAULT_CATEGORY }),
+            rec && rec.has(ex.exerciseId)
+              ? h('span', { class: 'pr' }, rec.get(ex.exerciseId) === 'weight' ? '🏆 Bestgewicht' : '🏆 Bestes 1RM')
+              : null),
           h('span', {}, summarize(ex.sets))))),
         h('div', { class: 'btns' },
+          h('button', { class: 'btn small', type: 'button', onclick: () => editWorkout(w) }, 'Bearbeiten'),
           h('button', { class: 'btn small', type: 'button', onclick: () => repeatWorkout(w) }, 'Wiederholen'),
           h('button', {
             class: 'btn small danger', type: 'button',
             onclick: async () => {
               if (!confirm(`Training vom ${fmtDate(w.date)} löschen?`)) return;
               await Storage.deleteWorkout(w.id);
+              if (draft.editing && draft.id === w.id) { draft = newDraft(); saveDraft(); } // Bearbeitung eines gelöschten Trainings beenden
               await refresh();
               renderHistory();
             }
@@ -877,6 +971,7 @@
     const nameIn = h('input', { type: 'text', value: ex.name, maxlength: '60', 'aria-label': 'Name' });
     const catIn = h('select', { 'aria-label': 'Kategorie' },
       CATEGORIES.map(c => h('option', { value: c, selected: c === ex.category }, c)));
+    const noteIn = h('textarea', { rows: '3', maxlength: '300', placeholder: 'z. B. Sitz auf Stufe 4', 'aria-label': 'Notiz' }, ex.note || '');
     const gymDl = h('datalist', { id: 'gymlist' }, gymList().map(g => h('option', { value: g })));
     const gymIn = h('input', { type: 'text', value: ex.gym || '', maxlength: '60', list: 'gymlist', placeholder: 'leer = Standard (überall)', autocapitalize: 'words', autocomplete: 'off', 'aria-label': 'Gym' });
     const others = exercises.filter(o => o.id !== ex.id);
@@ -902,7 +997,7 @@
         alert(`„${withGym(clash)}“ (${clash.category}) gibt es schon.\nWenn es dieselbe Übung ist, nutze unten „Zusammenführen“.`);
         return;
       }
-      await Storage.saveExercise({ id: ex.id, name, category: catIn.value, gym });
+      await Storage.saveExercise({ id: ex.id, name, category: catIn.value, gym, note: noteIn.value });
       await done('Gespeichert ✓');
     };
 
@@ -933,6 +1028,7 @@
       h('label', { class: 'field' }, 'Name', nameIn),
       h('label', { class: 'field' }, 'Kategorie', catIn),
       h('label', { class: 'field' }, 'Gym', gymIn), gymDl,
+      h('label', { class: 'field' }, 'Notiz', noteIn),
       h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Speichern'),
       h('hr'),
       h('p', { class: 'hint' }, 'Falsch geschrieben oder doppelt angelegt? Übernimm alle Sätze dieser Übung in eine andere:'),

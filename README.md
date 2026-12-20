@@ -68,3 +68,10 @@ Sonst merkt der Browser nicht, dass es eine neue Version gibt, und zeigt weiter 
 - Unter *Mehr → Gyms* kannst du ein Gym umbenennen und ihm eine Farbe geben. Die Farben liegen nur auf diesem Gerät und sind nicht im Backup.
 - Das Satz-Menü (Tipp auf die Satznummer) hat nur noch Normal (N), Warm-up (W) und Drop-Set (D).
 - Einzelne Sätze löschst du mit **− Satz** (löscht den letzten Satz, mit Rückfrage). Das ✕ oben rechts entfernt die ganze Übung.
+
+## Version 11
+- **Standard (überall)** zeigt in Suche und Liste *alle* Übungen, auch die anderer Gyms (mit Gym-Schild). Ein gewähltes Gym zeigt nur Standard plus dieses Gym.
+- **Training bearbeiten:** Im *Verlauf* auf „Bearbeiten“ tippen. Das Training öffnet sich im Tab *Training*; „Änderungen speichern“ überschreibt es, „Bearbeitung abbrechen“ lässt es unverändert.
+- **Bestleistungen:** Im Verlauf steht 🏆 *Bestgewicht* oder 🏆 *Bestes 1RM*, wenn ein Training eine Übung besser als alle früheren gemacht hat (Aufwärmsätze zählen nicht, das erste Training einer Übung noch nicht). Beim Speichern erscheint ein Hinweis.
+- **Notizen:** Zu jeder Übung (z. B. Sitzeinstellung, bleibt bei der Übung gespeichert) und zu jedem Training. Die Übungs-Notiz lässt sich auch unter *Mehr → Übungen verwalten* ändern.
+- Export-Format jetzt Nummer 5; ältere Backups lassen sich weiter importieren.

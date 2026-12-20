@@ -7,7 +7,7 @@
  *
  * Datenmodell (ab Version 2):
  *
- *  Übung (Store "exercises"):     { id, name: "Kniebeuge", category: "Beine", gym?: "FitnessFirst Paderborn" }
+ *  Übung (Store "exercises"):     { id, name: "Kniebeuge", category: "Beine", gym?: "FitnessFirst Paderborn", note?: "Sitz Stufe 4" }
  *  Training (Store "workouts"):   {
  *     id, date: "2026-12-20",     // lokales Datum, YYYY-MM-DD
  *     exercises: [ { exerciseId, sets: [ { weight: 100, reps: 5, type?: "warmup"|"drop", rpe?: 8.5 }, … ] } ]
@@ -22,7 +22,7 @@ const Storage = (() => {
   const DB_VERSION = 2;
   const WORKOUTS = 'workouts';
   const EXERCISES = 'exercises';
-  const SCHEMA_VERSION = 4; // für Export/Import; bei Formatänderungen erhöhen (3 = Satz-Typ und RPE, 4 = Gym je Übung)
+  const SCHEMA_VERSION = 5; // für Export/Import; bei Formatänderungen erhöhen (3 = Satz-Typ und RPE, 4 = Gym je Übung, 5 = Notizen)
 
   const CATEGORIES = ['Brust', 'Rücken', 'Schultern', 'Bizeps', 'Trizeps', 'Beine', 'Gesäß', 'Bauch', 'Ganzkörper', 'Sonstiges'];
   const DEFAULT_CATEGORY = 'Sonstiges';
@@ -44,6 +44,9 @@ const Storage = (() => {
   // Identität einer Übung: Name UND Gym. "Bench Press Machine" in zwei Gyms sind zwei verschiedene Übungen.
   // Ohne Gym (leer) = Standard, überall nutzbar.
   const exKey = e => normKey(e.name) + '|' + normKey(e.gym)
+
+  // Notizen: Text mit Zeilenumbrüchen, begrenzt
+  const cleanNote = (n, max) => String(n == null ? '' : n).replace(/\r/g, '').trim().slice(0, max);
 
   // Fasst mehrere Einträge derselben Übung innerhalb eines Trainings zusammen.
   function mergeSame(list) {
@@ -153,7 +156,10 @@ const Storage = (() => {
       if (exerciseId) exercises.push({ exerciseId, sets });
     }
     if (!exercises.length) return null;
-    return { id: w.id, date: w.date, exercises: mergeSame(exercises) };
+    const out = { id: w.id, date: w.date, exercises: mergeSame(exercises) };
+    const note = cleanNote(w.note, 500);
+    if (note) out.note = note;
+    return out;
   }
 
   /* ---------- Öffentliche Schnittstelle ---------- */
@@ -175,6 +181,8 @@ const Storage = (() => {
       };
       const gym = cleanName(ex.gym);
       if (gym) clean.gym = gym; // ohne Gym = Standard (kein Feld speichern)
+      const note = cleanNote(ex.note, 300);
+      if (note) clean.note = note;
       if (!clean.id || !clean.name) return Promise.reject(new Error('Ungültige Übung.'));
       return run(EXERCISES, 'readwrite', s => s.put(clean));
     },
@@ -251,6 +259,8 @@ const Storage = (() => {
         if (byKey.has(key)) { idMap.set(e.id, byKey.get(key).id); continue; }
         const ex = { id: e.id, name, category: CATEGORIES.includes(e.category) ? e.category : DEFAULT_CATEGORY };
         if (gym) ex.gym = gym;
+        const note = cleanNote(e.note, 300);
+        if (note) ex.note = note;
         byId.set(ex.id, ex); byKey.set(key, ex); idMap.set(e.id, ex.id); toSave.push(ex);
       }
 

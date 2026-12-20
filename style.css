@@ -308,3 +308,25 @@ html.standalone, html.standalone body { touch-action: pan-x pan-y; }
 .swatch { width: 40px; height: 40px; border-radius: 50%; border: 3px solid transparent; padding: 0; }
 .swatch.active { border-color: #fff; box-shadow: 0 0 0 2px rgba(255, 255, 255, .25); }
 .exrow > span > .tag.gym:first-child { margin-left: 0; }
+
+/* Notizen, Bearbeiten-Hinweis, Bestleistung */
+textarea {
+  font: inherit; font-size: 16px; color: var(--text); width: 100%; resize: vertical;
+  background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0;
+}
+textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.wknote-in { margin-top: 10px; }
+.dlg textarea { margin: 6px 0 4px; }
+.exnote {
+  display: block; width: 100%; margin: 2px 0 6px; padding: 6px 10px; text-align: left; white-space: pre-wrap;
+  font: inherit; font-size: 14px; color: var(--text); background: rgba(255, 255, 255, .05);
+  border: 1px solid var(--line); border-radius: 10px;
+}
+.exnote.empty { width: auto; display: inline-block; color: var(--muted); background: transparent; border-style: dashed; font-size: 13px; padding: 4px 10px; }
+.wknote { margin: 0 0 6px; color: var(--muted); font-size: 14px; white-space: pre-wrap; }
+.editbanner {
+  margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; font-size: 14px;
+  color: #ffd84d; background: rgba(245, 197, 66, .12); border: 1px solid rgba(245, 197, 66, .5);
+}
+.pr { margin-left: 6px; font-size: 12px; font-weight: 700; color: #ffd84d; white-space: nowrap; }
+.wk li b .pr { color: #ffd84d; }
