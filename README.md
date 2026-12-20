@@ -21,6 +21,12 @@ Krafttraining tracken im Browser bzw. als installierte Web-App. Alle Daten bleib
 | `manifest.json` | Name, Icon und Vollbild-Modus für den Home-Bildschirm |
 | `icons/` | App-Icons |
 
+## Sätze
+
+- Tipp auf die **Satznummer** links: Art des Satzes wählen (Normal, Warm-up **W**, Drop-Set **D**, Failure **F**) oder den Satz löschen. Aufwärmsätze zählen nicht im Fortschritt.
+- Tipp auf **RPE** rechts: Anstrengung von 6 bis 10 eintragen (10 = Muskelversagen).
+- In der installierten App ist Zoomen gesperrt; im normalen Browser bleibt es möglich.
+
 ## Auf GitHub Pages veröffentlichen
 
 1. Neues öffentliches Repository anlegen, z. B. `lift-tracker`.

@@ -10,7 +10,7 @@
  *  Übung (Store "exercises"):     { id, name: "Kniebeuge", category: "Beine" }
  *  Training (Store "workouts"):   {
  *     id, date: "2026-12-20",     // lokales Datum, YYYY-MM-DD
- *     exercises: [ { exerciseId, sets: [ { weight: 100, reps: 5 }, … ] } ]
+ *     exercises: [ { exerciseId, sets: [ { weight: 100, reps: 5, type?: "warmup"|"drop"|"failure", rpe?: 8.5 }, … ] } ]
  *  }
  *
  * Trainings verweisen nur per ID auf eine Übung. Benennst du eine Übung um,
@@ -22,10 +22,11 @@ const Storage = (() => {
   const DB_VERSION = 2;
   const WORKOUTS = 'workouts';
   const EXERCISES = 'exercises';
-  const SCHEMA_VERSION = 2; // für Export/Import; bei Formatänderungen erhöhen
+  const SCHEMA_VERSION = 3; // für Export/Import; bei Formatänderungen erhöhen (3 = Satz-Typ und RPE)
 
   const CATEGORIES = ['Brust', 'Rücken', 'Schultern', 'Bizeps', 'Trizeps', 'Beine', 'Gesäß', 'Bauch', 'Ganzkörper', 'Sonstiges'];
   const DEFAULT_CATEGORY = 'Sonstiges';
+  const SET_TYPES = ['normal', 'warmup', 'drop', 'failure']; // Art eines Satzes
 
   const newId = () =>
     (self.crypto && crypto.randomUUID)
@@ -131,7 +132,14 @@ const Storage = (() => {
       for (const s of ex.sets) {
         const weight = Number(s && s.weight);
         const reps = Number(s && s.reps);
-        if (Number.isFinite(weight) && Number.isFinite(reps) && weight >= 0 && reps > 0) sets.push({ weight, reps });
+        if (Number.isFinite(weight) && Number.isFinite(reps) && weight >= 0 && reps > 0) {
+          const set = { weight, reps };
+          // Optional: Satz-Typ (nur bekannte Werte) und RPE (1–10, in 0,5er-Schritten)
+          if (typeof s.type === 'string' && s.type !== 'normal' && SET_TYPES.includes(s.type)) set.type = s.type;
+          const rpe = Number(s.rpe);
+          if (s.rpe != null && s.rpe !== '' && Number.isFinite(rpe) && rpe >= 1 && rpe <= 10) set.rpe = Math.round(rpe * 2) / 2;
+          sets.push(set);
+        }
       }
       if (!sets.length) continue;
       const exerciseId = resolve(ex);
@@ -143,7 +151,7 @@ const Storage = (() => {
 
   /* ---------- Öffentliche Schnittstelle ---------- */
   return {
-    CATEGORIES, DEFAULT_CATEGORY, newId, cleanName, normKey,
+    CATEGORIES, DEFAULT_CATEGORY, SET_TYPES, newId, cleanName, normKey,
 
     // Trainings
     saveWorkout: workout => run(WORKOUTS, 'readwrite', s => s.put({ ...workout, exercises: mergeSame(workout.exercises) })),

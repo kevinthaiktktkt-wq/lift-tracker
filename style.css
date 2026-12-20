@@ -79,7 +79,7 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0;
   border: 1px solid var(--line); border-radius: 10px; cursor: pointer;
 }
 
-.setrow { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.setrow { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .setrow .idx { width: 22px; text-align: center; color: var(--muted); flex: none; }
 .setrow .unit { color: var(--muted); flex: none; }
 .setrow input { text-align: center; }
@@ -247,3 +247,40 @@ input[type=search] { -webkit-appearance: none; appearance: none; }
 .sugg.new .sname { color: #93c5fd; font-weight: 600; }
 .or { display: flex; align-items: center; gap: 10px; margin: 6px 0 12px; color: #93a9cf; font-size: 13px; }
 .or::before, .or::after { content: ''; flex: 1; border-top: 1px solid rgba(59, 130, 246, .35); }
+
+/* Satz-Typ (Badge links) und RPE (Button rechts) */
+.setrow .unit { font-size: 14px; }
+.setrow input { padding: 10px 4px; }
+.setbadge {
+  width: 36px; height: 40px; flex: none;
+  font: inherit; font-weight: 700; color: var(--text);
+  background: var(--card2); border: 1px solid var(--line); border-radius: 10px; cursor: pointer;
+}
+.setbadge.t-warmup  { color: #f59e0b; border-color: rgba(245, 158, 11, .55); background: rgba(245, 158, 11, .12); }
+.setbadge.t-drop    { color: #c084fc; border-color: rgba(168, 85, 247, .6);  background: rgba(168, 85, 247, .14); }
+.setbadge.t-failure { color: #fb7185; border-color: rgba(244, 63, 94, .6);   background: rgba(244, 63, 94, .14); }
+.rpebtn {
+  min-width: 52px; height: 40px; flex: none; padding: 0 6px;
+  font: inherit; font-size: 13px; font-weight: 700; color: var(--muted);
+  background: transparent; border: 1px dashed var(--line); border-radius: 10px; cursor: pointer;
+}
+.rpebtn.set { color: var(--accent); border: 1px solid var(--accent); background: rgba(249, 115, 22, .12); font-size: 15px; }
+
+/* Auswahlfenster für Satz-Typ und RPE */
+.opts { display: grid; gap: 8px; margin-bottom: 4px; }
+.opt {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  font: inherit; color: var(--text); text-align: left;
+  background: var(--card2); border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px 12px; cursor: pointer;
+}
+.opt.active { border-color: var(--accent); }
+.opt .optlabel b { display: block; }
+.opt .optlabel small { color: var(--muted); }
+.rpegrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 4px; }
+.dlg .rpegrid .btn { margin-top: 0; font-size: 18px; padding: 14px 0; }
+.rpeopt.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+
+/* Installierte App: Pinch- und Doppeltipp-Zoom sperren, Scrollen bleibt */
+html.standalone, html.standalone body { touch-action: pan-x pan-y; }
+.opt .setbadge { display: flex; align-items: center; justify-content: center; cursor: inherit; }

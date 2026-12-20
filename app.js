@@ -17,6 +17,20 @@
     navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service Worker:', err));
   }
 
+  /* ---------- Installierte App: Zoomen abschalten ---------- */
+  // Nur wenn die Seite als App vom Home-Bildschirm läuft. Im normalen Browser bleibt Zoomen
+  // möglich (wichtig für Barrierefreiheit und am PC).
+  const isStandalone = window.navigator.standalone === true ||
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+  if (isStandalone) {
+    document.documentElement.classList.add('standalone'); // CSS: touch-action sperrt Pinch- und Doppeltipp-Zoom
+    const viewport = document.querySelector('meta[name=viewport]');
+    if (viewport) viewport.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');
+    // iOS ignoriert das Viewport-Verbot teilweise → Pinch-Gesten zusätzlich abfangen
+    ['gesturestart', 'gesturechange', 'gestureend'].forEach(type =>
+      document.addEventListener(type, e => e.preventDefault(), { passive: false }));
+  }
+
   /* ---------- kleine Helfer ---------- */
   const $ = sel => document.querySelector(sel);
   const pad = n => String(n).padStart(2, '0');
@@ -54,6 +68,15 @@
     return Number.isFinite(n) ? n : null;
   };
   const fmtNum = n => String(Math.round(n * 100) / 100).replace('.', ',');
+
+  // Arten eines Satzes. "normal" ist der Standard und wird nicht extra gespeichert.
+  const SET_TYPES = {
+    normal:  { label: 'Normal',  letter: '',  desc: 'Ein ganz normaler Arbeitssatz' },
+    warmup:  { label: 'Warm-up', letter: 'W', desc: 'Leichter Aufwärmsatz – zählt nicht im Fortschritt' },
+    drop:    { label: 'Drop-Set', letter: 'D', desc: 'Direkt mit weniger Gewicht weitermachen' },
+    failure: { label: 'Failure', letter: 'F', desc: 'Bis zum Muskelversagen gegangen' }
+  };
+  const RPE_VALUES = [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
 
   let toastTimer = null;
   function toast(msg) {
@@ -136,16 +159,25 @@
   }
 
   // "3× 100 kg × 5 · 1× 100 kg × 4"
+  function setLabel(s) {
+    const t = SET_TYPES[s.type];
+    const prefix = t && t.letter ? `${t.letter} ` : '';
+    const rpe = s.rpe != null ? ` (RPE ${fmtNum(s.rpe)})` : '';
+    return `${prefix}${fmtNum(s.weight)} kg × ${s.reps}${rpe}`;
+  }
   function summarize(sets) {
     const parts = [];
     for (const s of sets) {
-      const label = `${fmtNum(s.weight)} kg × ${s.reps}`;
+      const label = setLabel(s);
       const last = parts[parts.length - 1];
       if (last && last.label === label) last.n++;
       else parts.push({ label, n: 1 });
     }
     return parts.map(p => `${p.n}× ${p.label}`).join(' · ');
   }
+
+  // Erster "richtiger" Satz (Aufwärmsätze überspringen) – dient als Vorbelegung
+  const firstWorkingSet = sets => sets.find(s => s.type !== 'warmup') || sets[0];
 
   const e1rm = (weight, reps) => weight * (1 + reps / 30); // Epley-Formel
 
@@ -284,10 +316,58 @@
   function addExerciseToDraft(id) {
     hideUndo(); // ein neues Training hat begonnen → das abgebrochene nicht mehr zurückholbar
     const last = lastPerformed(id);
-    const first = last ? last.sets[0] : { weight: '', reps: '' };
+    const first = last ? firstWorkingSet(last.sets) : { weight: '', reps: '' };
     draft.exercises.push({ exerciseId: id, sets: [{ weight: first.weight, reps: first.reps }] });
     saveDraft();
     renderTrain();
+  }
+
+  // Einfaches Auswahlfenster (Dialog) mit Schließen-Button; Tipp daneben schließt es ebenfalls
+  function openSheet(title, ...body) {
+    const dlg = h('dialog', { class: 'dlg' },
+      h('h2', {}, title), body,
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Schließen'));
+    dlg.addEventListener('close', () => dlg.remove());
+    dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+    document.body.append(dlg);
+    dlg.showModal();
+    return dlg;
+  }
+
+  // Tipp auf die Satznummer: Art des Satzes wählen oder den Satz löschen
+  function openSetMenu(ex, j) {
+    const s = ex.sets[j];
+    const current = SET_TYPES[s.type] ? s.type : 'normal';
+    const dlg = openSheet(`Satz ${j + 1}`,
+      h('div', { class: 'opts' }, Object.entries(SET_TYPES).map(([key, t]) =>
+        h('button', {
+          class: 'opt' + (key === current ? ' active' : ''), type: 'button',
+          onclick: () => {
+            if (key === 'normal') delete s.type; else s.type = key;
+            saveDraft(); dlg.close(); renderTrain();
+          }
+        },
+        h('span', { class: 'setbadge t-' + key }, t.letter || '1'),
+        h('span', { class: 'optlabel' }, h('b', {}, t.label), h('small', {}, t.desc))))),
+      h('button', {
+        class: 'btn danger', type: 'button',
+        onclick: () => { ex.sets.splice(j, 1); saveDraft(); dlg.close(); renderTrain(); }
+      }, 'Satz löschen'));
+  }
+
+  // Tipp auf "RPE": Anstrengung des Satzes eintragen (6 bis 10)
+  function openRpeDialog(s) {
+    const dlg = openSheet('RPE – wie hart war der Satz?',
+      h('p', { class: 'hint' }, 'RPE schätzt die Anstrengung: 10 = Muskelversagen, 9 = noch 1 Wiederholung möglich, 8 = noch 2, 7 = noch 3, 6 = noch 4 oder mehr.'),
+      h('div', { class: 'rpegrid' }, RPE_VALUES.map(v =>
+        h('button', {
+          class: 'btn rpeopt' + (s.rpe === v ? ' active' : ''), type: 'button',
+          onclick: () => { s.rpe = v; saveDraft(); dlg.close(); renderTrain(); }
+        }, fmtNum(v)))),
+      s.rpe != null ? h('button', {
+        class: 'btn', type: 'button',
+        onclick: () => { delete s.rpe; saveDraft(); dlg.close(); renderTrain(); }
+      }, 'RPE entfernen') : null);
   }
 
   function exerciseCard(ex, i) {
@@ -306,9 +386,16 @@
       }, '✕')));
     if (last) card.append(h('p', { class: 'hint' }, `Letztes Mal (${fmtShort(last.date)}): ${summarize(last.sets)}`));
 
+    let workNo = 0; // nur normale Sätze werden durchnummeriert, die anderen zeigen ihren Buchstaben
     ex.sets.forEach((s, j) => {
+      const type = SET_TYPES[s.type] ? s.type : 'normal';
+      if (type === 'normal') workNo++;
       card.append(h('div', { class: 'setrow' },
-        h('span', { class: 'idx' }, j + 1),
+        h('button', {
+          class: 'setbadge t-' + type, type: 'button',
+          'aria-label': `Satz ${j + 1} (${SET_TYPES[type].label}): Typ ändern oder löschen`,
+          onclick: () => openSetMenu(ex, j)
+        }, type === 'normal' ? String(workNo) : SET_TYPES[type].letter),
         h('input', {
           type: 'number', inputmode: 'decimal', step: 'any', min: '0', placeholder: 'kg',
           value: s.weight, 'aria-label': `Satz ${j + 1} Gewicht in kg`,
@@ -321,15 +408,16 @@
           oninput: e => { s.reps = e.target.value; saveDraft(); }
         }),
         h('button', {
-          class: 'icon', type: 'button', 'aria-label': `Satz ${j + 1} entfernen`,
-          onclick: () => { ex.sets.splice(j, 1); saveDraft(); renderTrain(); }
-        }, '−')));
+          class: 'rpebtn' + (s.rpe != null ? ' set' : ''), type: 'button',
+          'aria-label': s.rpe != null ? `Satz ${j + 1}: RPE ${fmtNum(s.rpe)}` : `Satz ${j + 1}: RPE eintragen`,
+          onclick: () => openRpeDialog(s)
+        }, s.rpe != null ? fmtNum(s.rpe) : 'RPE')));
     });
 
     card.append(h('button', {
       class: 'btn add', type: 'button',
       onclick: () => {
-        const prev = ex.sets[ex.sets.length - 1] || (last && last.sets[0]) || { weight: '', reps: '' };
+        const prev = ex.sets[ex.sets.length - 1] || (last && firstWorkingSet(last.sets)) || { weight: '', reps: '' };
         ex.sets.push({ weight: prev.weight, reps: prev.reps });
         saveDraft(); renderTrain();
       }
@@ -437,7 +525,12 @@
       for (const s of ex.sets) {
         const reps = toNum(s.reps);
         const weight = toNum(s.weight) ?? 0; // leer = Körpergewicht → 0
-        if (reps && reps > 0 && weight >= 0) sets.push({ weight, reps });
+        if (reps && reps > 0 && weight >= 0) {
+          const set = { weight, reps };
+          if (s.type && s.type !== 'normal' && SET_TYPES[s.type]) set.type = s.type;
+          if (Number.isFinite(s.rpe)) set.rpe = s.rpe;
+          sets.push(set);
+        }
       }
       if (sets.length && exById.has(ex.exerciseId)) list.push({ exerciseId: ex.exerciseId, sets });
     }
@@ -535,7 +628,7 @@
     hideUndo();
     draft = {
       id: Storage.newId(), date: todayStr(),
-      exercises: w.exercises.map(ex => ({ exerciseId: ex.exerciseId, sets: ex.sets.map(s => ({ weight: s.weight, reps: s.reps })) }))
+      exercises: w.exercises.map(ex => ({ exerciseId: ex.exerciseId, sets: ex.sets.map(s => (s.type ? { weight: s.weight, reps: s.reps, type: s.type } : { weight: s.weight, reps: s.reps })) }))
     };
     saveDraft();
     show('train');
@@ -581,7 +674,7 @@
   function seriesFor(id) {
     const pts = [];
     for (const w of [...workouts].reverse()) { // älteste zuerst
-      const sets = setsOf(w, id);
+      const sets = setsOf(w, id).filter(s => s.type !== 'warmup'); // Aufwärmsätze zählen nicht
       if (!sets.length) continue;
       let max = 0, best = 0;
       for (const s of sets) {
