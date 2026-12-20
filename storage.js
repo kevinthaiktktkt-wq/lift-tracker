@@ -7,10 +7,10 @@
  *
  * Datenmodell (ab Version 2):
  *
- *  Übung (Store "exercises"):     { id, name: "Kniebeuge", category: "Beine" }
+ *  Übung (Store "exercises"):     { id, name: "Kniebeuge", category: "Beine", gym?: "FitnessFirst Paderborn" }
  *  Training (Store "workouts"):   {
  *     id, date: "2026-12-20",     // lokales Datum, YYYY-MM-DD
- *     exercises: [ { exerciseId, sets: [ { weight: 100, reps: 5, type?: "warmup"|"drop"|"failure", rpe?: 8.5 }, … ] } ]
+ *     exercises: [ { exerciseId, sets: [ { weight: 100, reps: 5, type?: "warmup"|"drop", rpe?: 8.5 }, … ] } ]
  *  }
  *
  * Trainings verweisen nur per ID auf eine Übung. Benennst du eine Übung um,
@@ -22,11 +22,11 @@ const Storage = (() => {
   const DB_VERSION = 2;
   const WORKOUTS = 'workouts';
   const EXERCISES = 'exercises';
-  const SCHEMA_VERSION = 3; // für Export/Import; bei Formatänderungen erhöhen (3 = Satz-Typ und RPE)
+  const SCHEMA_VERSION = 4; // für Export/Import; bei Formatänderungen erhöhen (3 = Satz-Typ und RPE, 4 = Gym je Übung)
 
   const CATEGORIES = ['Brust', 'Rücken', 'Schultern', 'Bizeps', 'Trizeps', 'Beine', 'Gesäß', 'Bauch', 'Ganzkörper', 'Sonstiges'];
   const DEFAULT_CATEGORY = 'Sonstiges';
-  const SET_TYPES = ['normal', 'warmup', 'drop', 'failure']; // Art eines Satzes
+  const SET_TYPES = ['normal', 'warmup', 'drop']; // Art eines Satzes
 
   const newId = () =>
     (self.crypto && crypto.randomUUID)
@@ -40,6 +40,10 @@ const Storage = (() => {
   const normKey = n => String(n == null ? '' : n)
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[\s\-_.]+/g, '');
+
+  // Identität einer Übung: Name UND Gym. "Bench Press Machine" in zwei Gyms sind zwei verschiedene Übungen.
+  // Ohne Gym (leer) = Standard, überall nutzbar.
+  const exKey = e => normKey(e.name) + '|' + normKey(e.gym)
 
   // Fasst mehrere Einträge derselben Übung innerhalb eines Trainings zusammen.
   function mergeSame(list) {
@@ -134,10 +138,13 @@ const Storage = (() => {
         const reps = Number(s && s.reps);
         if (Number.isFinite(weight) && Number.isFinite(reps) && weight >= 0 && reps > 0) {
           const set = { weight, reps };
-          // Optional: Satz-Typ (nur bekannte Werte) und RPE (1–10, in 0,5er-Schritten)
+          // Optional: Satz-Typ (nur bekannte Werte) und RPE (1–11, in 0,5er-Schritten; 11 = Super Saiyan Mode)
+          // Alt (Version 6): Typ "failure" gibt es nicht mehr, er wird zu einem normalen Satz mit RPE 10.
+          const legacyFailure = s.type === 'failure';
           if (typeof s.type === 'string' && s.type !== 'normal' && SET_TYPES.includes(s.type)) set.type = s.type;
           const rpe = Number(s.rpe);
-          if (s.rpe != null && s.rpe !== '' && Number.isFinite(rpe) && rpe >= 1 && rpe <= 10) set.rpe = Math.round(rpe * 2) / 2;
+          if (s.rpe != null && s.rpe !== '' && Number.isFinite(rpe) && rpe >= 1 && rpe <= 11) set.rpe = Math.round(rpe * 2) / 2;
+          if (legacyFailure && set.rpe == null) set.rpe = 10;
           sets.push(set);
         }
       }
@@ -151,7 +158,7 @@ const Storage = (() => {
 
   /* ---------- Öffentliche Schnittstelle ---------- */
   return {
-    CATEGORIES, DEFAULT_CATEGORY, SET_TYPES, newId, cleanName, normKey,
+    CATEGORIES, DEFAULT_CATEGORY, SET_TYPES, newId, cleanName, normKey, exKey,
 
     // Trainings
     saveWorkout: workout => run(WORKOUTS, 'readwrite', s => s.put({ ...workout, exercises: mergeSame(workout.exercises) })),
@@ -166,6 +173,8 @@ const Storage = (() => {
         name: cleanName(ex.name),
         category: CATEGORIES.includes(ex.category) ? ex.category : DEFAULT_CATEGORY
       };
+      const gym = cleanName(ex.gym);
+      if (gym) clean.gym = gym; // ohne Gym = Standard (kein Feld speichern)
       if (!clean.id || !clean.name) return Promise.reject(new Error('Ungültige Übung.'));
       return run(EXERCISES, 'readwrite', s => s.put(clean));
     },
@@ -228,7 +237,7 @@ const Storage = (() => {
 
       const local = await this.getExercises();
       const byId = new Map(local.map(e => [e.id, e]));
-      const byKey = new Map(local.map(e => [normKey(e.name), e]));
+      const byKey = new Map(local.map(e => [exKey(e), e]));
       const idMap = new Map();   // importierte ID -> lokale ID
       const toSave = [];
 
@@ -237,9 +246,11 @@ const Storage = (() => {
         const name = cleanName(e.name);
         if (!name) continue;
         if (byId.has(e.id)) { idMap.set(e.id, e.id); continue; }
-        const key = normKey(name);
+        const gym = cleanName(e.gym);
+        const key = exKey({ name, gym });
         if (byKey.has(key)) { idMap.set(e.id, byKey.get(key).id); continue; }
         const ex = { id: e.id, name, category: CATEGORIES.includes(e.category) ? e.category : DEFAULT_CATEGORY };
+        if (gym) ex.gym = gym;
         byId.set(ex.id, ex); byKey.set(key, ex); idMap.set(e.id, ex.id); toSave.push(ex);
       }
 
@@ -251,7 +262,7 @@ const Storage = (() => {
         if (typeof ex.name === 'string') { // altes Format
           const name = cleanName(ex.name);
           if (!name) return null;
-          const key = normKey(name);
+          const key = exKey({ name });
           if (byKey.has(key)) return byKey.get(key).id;
           const created = { id: newId(), name, category: DEFAULT_CATEGORY };
           byId.set(created.id, created); byKey.set(key, created); toSave.push(created);

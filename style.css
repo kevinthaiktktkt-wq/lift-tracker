@@ -258,7 +258,6 @@ input[type=search] { -webkit-appearance: none; appearance: none; }
 }
 .setbadge.t-warmup  { color: #f59e0b; border-color: rgba(245, 158, 11, .55); background: rgba(245, 158, 11, .12); }
 .setbadge.t-drop    { color: #c084fc; border-color: rgba(168, 85, 247, .6);  background: rgba(168, 85, 247, .14); }
-.setbadge.t-failure { color: #fb7185; border-color: rgba(244, 63, 94, .6);   background: rgba(244, 63, 94, .14); }
 .rpebtn {
   min-width: 52px; height: 40px; flex: none; padding: 0 6px;
   font: inherit; font-size: 13px; font-weight: 700; color: var(--muted);
@@ -280,7 +279,22 @@ input[type=search] { -webkit-appearance: none; appearance: none; }
 .rpegrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 4px; }
 .dlg .rpegrid .btn { margin-top: 0; font-size: 18px; padding: 14px 0; }
 .rpeopt.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+/* RPE 11 = Super Saiyan Mode: Gold */
+.rpebtn.ssj { color: #ffd84d; border: 1.5px solid #f5c542; background: rgba(245, 197, 66, .16); }
+.dlg .rpegrid + .rpeopt.ssj, .dlg .rpeopt.ssj {
+  display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; width: 100%;
+  margin: 8px 0 4px; padding: 10px 14px; font-size: 16px; text-align: center;
+  color: #ffd84d; background: rgba(245, 197, 66, .12); border: 1.5px solid #f5c542;
+}
+.dlg .rpeopt.ssj small { color: #d9b648; font-size: 12px; font-weight: 400; }
+.dlg .rpeopt.ssj.active { background: #f5c542; color: #3a2e08; }
+.dlg .rpeopt.ssj.active small { color: #5a4710; }
 
 /* Installierte App: Pinch- und Doppeltipp-Zoom sperren, Scrollen bleibt */
 html.standalone, html.standalone body { touch-action: pan-x pan-y; }
 .opt .setbadge { display: flex; align-items: center; justify-content: center; cursor: inherit; }
+
+/* Gym-Schild: kleine Pille neben der Kategorie */
+.tag.gym { margin-left: 4px; color: #7dd3fc; background: rgba(56, 189, 248, .14); }
+.sugg .tags { display: flex; gap: 4px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+.exrow .tag.gym { margin-left: 8px; }

@@ -23,8 +23,8 @@ Krafttraining tracken im Browser bzw. als installierte Web-App. Alle Daten bleib
 
 ## Sätze
 
-- Tipp auf die **Satznummer** links: Art des Satzes wählen (Normal, Warm-up **W**, Drop-Set **D**, Failure **F**) oder den Satz löschen. Aufwärmsätze zählen nicht im Fortschritt.
-- Tipp auf **RPE** rechts: Anstrengung von 6 bis 10 eintragen (10 = Muskelversagen).
+- Tipp auf die **Satznummer** links: Art des Satzes wählen (Normal, Warm-up **W**, Drop-Set **D**) oder den Satz löschen. Aufwärmsätze zählen nicht im Fortschritt.
+- Tipp auf **RPE** rechts: Anstrengung von 6 bis 10 eintragen (10 = Muskelversagen). Dazu gibt es in Gold **11 · Super Saiyan Mode**: über das Muskelversagen hinaus (z. B. mit Drop-Sets). Alte „Failure“-Sätze aus Version 6 werden automatisch zu normalen Sätzen mit RPE 10.
 - In der installierten App ist Zoomen gesperrt; im normalen Browser bleibt es möglich.
 
 ## Auf GitHub Pages veröffentlichen
@@ -54,3 +54,11 @@ Sonst merkt der Browser nicht, dass es eine neue Version gibt, und zeigt weiter 
 
 - Der Pausentimer piept nur, solange die App geöffnet ist. Im Hintergrund kann eine Web-App unter iOS keinen Alarm auslösen.
 - Daten sind pro Gerät getrennt, es gibt keine Synchronisation.
+- Bei ähnlichen Namen fragt die App mit „Ja, … verwenden“ / „Nein, … neu anlegen“ (Version 8).
+
+## Gyms (Version 9)
+- Im Tab *Training* gibt es über der Suche die Auswahl **Gym**. Standard ist „Standard (überall)“: Übungen ohne Gym gelten in jedem Gym.
+- Wählst du ein Gym (oder „＋ Neues Gym …“), siehst du die Standard-Übungen **und** die Übungen dieses Gyms. Neu angelegte Übungen bekommen dann dieses Gym.
+- Dieselbe Übung in zwei Gyms (oder Standard und Gym) zählt als **eigene Übung**: eigener Verlauf, eigener Fortschritt, nichts wird vermischt.
+- Das gewählte Gym gehört zum laufenden Training. Ein neues Training beginnt wieder mit „Standard“.
+- Unter *Mehr → Übungen verwalten* kannst du das Gym einer Übung nachträglich ändern.

@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const { CATEGORIES, DEFAULT_CATEGORY, cleanName, normKey } = Storage;
+  const { CATEGORIES, DEFAULT_CATEGORY, cleanName, normKey, exKey } = Storage;
 
   /* ---------- Service Worker (Offline + Updates) ---------- */
   // Muss GANZ am Anfang stehen, bevor irgendetwas asynchron wartet: Sonst kann eine neue
@@ -73,10 +73,11 @@
   const SET_TYPES = {
     normal:  { label: 'Normal',  letter: '',  desc: 'Ein ganz normaler Arbeitssatz' },
     warmup:  { label: 'Warm-up', letter: 'W', desc: 'Leichter Aufwärmsatz – zählt nicht im Fortschritt' },
-    drop:    { label: 'Drop-Set', letter: 'D', desc: 'Direkt mit weniger Gewicht weitermachen' },
-    failure: { label: 'Failure', letter: 'F', desc: 'Bis zum Muskelversagen gegangen' }
+    drop:    { label: 'Drop-Set', letter: 'D', desc: 'Direkt mit weniger Gewicht weitermachen' }
   };
   const RPE_VALUES = [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
+  const RPE_SSJ = 11; // Super Saiyan Mode: über das Muskelversagen hinaus
+  const rpeText = v => v === RPE_SSJ ? '11 ⚡' : fmtNum(v);
 
   let toastTimer = null;
   function toast(msg) {
@@ -139,12 +140,30 @@
 
   async function refresh() {
     [workouts, exercises] = await Promise.all([Storage.getWorkouts(), Storage.getExercises()]);
-    exercises.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    exercises.sort((a, b) => a.name.localeCompare(b.name, 'de') || (a.gym || '').localeCompare(b.gym || '', 'de')); // gleicher Name: Standard zuerst
     exById = new Map(exercises.map(e => [e.id, e]));
   }
 
   const exName = id => (exById.get(id) || { name: '(gelöscht)' }).name;
   const exCategory = id => (exById.get(id) || { category: DEFAULT_CATEGORY }).category;
+  const exGym = id => (exById.get(id) || {}).gym || '';
+
+  // Gym: leer = Standard (überall). Das gewählte Gym gehört zum laufenden Training (draft.gym).
+  const activeGym = () => cleanName(draft.gym || '');
+  const inScope = e => !e.gym || normKey(e.gym) === normKey(activeGym());      // Standard-Übungen + Übungen des gewählten Gyms
+  const withGym = e => e.gym ? `${e.name} · ${e.gym}` : e.name;                // Anzeigename mit Gym
+  const gymList = () => {
+    const names = new Map();
+    for (const e of exercises) if (e.gym) names.set(normKey(e.gym), e.gym);
+    const a = activeGym();
+    if (a) names.set(normKey(a), a);
+    return [...names.values()].sort((x, y) => x.localeCompare(y, 'de'));
+  };
+  // Kleine Schilder: Kategorie und (falls vorhanden) Gym
+  const exTags = e => [
+    h('span', { class: 'tag' }, e.category || DEFAULT_CATEGORY),
+    e.gym ? h('span', { class: 'tag gym' }, e.gym) : null
+  ];
 
   // Alle Sätze einer Übung in einem Training
   const setsOf = (w, id) => w.exercises.filter(e => e.exerciseId === id).flatMap(e => e.sets);
@@ -162,7 +181,7 @@
   function setLabel(s) {
     const t = SET_TYPES[s.type];
     const prefix = t && t.letter ? `${t.letter} ` : '';
-    const rpe = s.rpe != null ? ` (RPE ${fmtNum(s.rpe)})` : '';
+    const rpe = s.rpe != null ? ` (RPE ${rpeText(s.rpe)})` : '';
     return `${prefix}${fmtNum(s.weight)} kg × ${s.reps}${rpe}`;
   }
   function summarize(sets) {
@@ -187,7 +206,7 @@
   async function ensureExercise(name, category) {
     const clean = cleanName(name);
     const key = normKey(clean);
-    const existing = exercises.find(e => normKey(e.name) === key);
+    const existing = exercises.find(e => !e.gym && normKey(e.name) === key);
     if (existing) return existing.id;
     const ex = { id: Storage.newId(), name: clean, category: CATEGORIES.includes(category) ? category : DEFAULT_CATEGORY };
     await Storage.saveExercise(ex);
@@ -195,30 +214,70 @@
     return ex.id;
   }
 
+  // Eigene Rückfrage mit frei benennbaren Buttons (das Browser-confirm() erlaubt nur "OK/Abbrechen").
+  // Antwort: true = erste Wahl, false = zweite Wahl (auch beim Wegtippen daneben).
+  function choose(title, text, yesLabel, noLabel) {
+    return new Promise(resolve => {
+      let answer = false;
+      const dlg = h('dialog', { class: 'dlg' },
+        h('h2', {}, title),
+        h('p', { class: 'hint' }, text),
+        h('button', { class: 'btn primary', type: 'button', onclick: () => { answer = true; dlg.close(); } }, yesLabel),
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => { answer = false; dlg.close(); } }, noLabel));
+      dlg.addEventListener('close', () => { dlg.remove(); resolve(answer); });
+      document.body.append(dlg);
+      dlg.showModal();
+    });
+  }
+
+  // Eigene Texteingabe (window.prompt ist in installierten iPhone-Apps unzuverlässig)
+  function askText(title, placeholder, value) {
+    return new Promise(resolve => {
+      let answer = '';
+      const input = h('input', { type: 'text', value: value || '', placeholder, maxlength: '60', autocapitalize: 'words', autocomplete: 'off', enterkeyhint: 'done', 'aria-label': title });
+      const ok = () => { answer = input.value; dlg.close(); };
+      const dlg = h('dialog', { class: 'dlg' },
+        h('h2', {}, title), input,
+        h('button', { class: 'btn primary', type: 'button', onclick: ok }, 'Übernehmen'),
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => dlg.close() }, 'Abbrechen'));
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+      dlg.addEventListener('close', () => { dlg.remove(); resolve(answer); });
+      document.body.append(dlg);
+      dlg.showModal();
+    });
+  }
+
   // Neue Übung aus dem Formular: schützt vor Doppelungen und Tippfehlern.
   async function createExercise(rawName, category) {
     const name = cleanName(rawName);
     if (!name) { toast('Bitte einen Namen eingeben.'); return null; }
+    const gym = activeGym();
     const key = normKey(name);
 
-    const same = exercises.find(e => normKey(e.name) === key);
+    // Gleicher Name im gleichen Gym (bzw. beide Standard) = dieselbe Übung
+    const same = exercises.find(e => exKey(e) === exKey({ name, gym }));
     if (same) {
-      toast(`„${same.name}“ gab es schon (${same.category}) – die vorhandene Übung wird verwendet.`);
+      toast(`„${withGym(same)}“ gab es schon (${same.category}) – die vorhandene Übung wird verwendet.`);
       return same.id;
     }
+    // Ähnlicher Name (Tippfehler?) – nur innerhalb desselben Gyms prüfen
     if (key.length >= 4) {
       const limit = key.length >= 9 ? 2 : 1;
       const similar = exercises.find(e => {
+        if (normKey(e.gym) !== normKey(gym)) return false;
         const k = normKey(e.name);
         return Math.min(k.length, key.length) >= 4 && editDistance(k, key) <= limit;
       });
-      if (similar && confirm(
-        `Es gibt schon eine ähnliche Übung: „${similar.name}“ (${similar.category}).\n\n` +
-        `OK = diese vorhandene Übung verwenden\nAbbrechen = „${name}“ trotzdem neu anlegen`)) {
+      if (similar && await choose(
+        'Ähnliche Übung gefunden',
+        `Es gibt schon „${withGym(similar)}“ (${similar.category}). Meinst du die?`,
+        `Ja, „${withGym(similar)}“ verwenden`,
+        `Nein, „${name}“ neu anlegen`)) {
         return similar.id;
       }
     }
     const ex = { id: Storage.newId(), name, category };
+    if (gym) ex.gym = gym;
     await Storage.saveExercise(ex);
     await refresh();
     return ex.id;
@@ -234,7 +293,7 @@
     const tokens = query.trim().split(/\s+/).map(normKey).filter(Boolean);
     if (!tokens.length) return [];
     const scored = [];
-    for (const e of exercises) {
+    for (const e of exercises.filter(inScope)) {
       const key = normKey(e.name);
       const words = e.name.split(/[\s\-_.\/()]+/).map(normKey).filter(Boolean);
       let score = 0;
@@ -355,15 +414,19 @@
       }, 'Satz löschen'));
   }
 
-  // Tipp auf "RPE": Anstrengung des Satzes eintragen (6 bis 10)
+  // Tipp auf "RPE": Anstrengung des Satzes eintragen (6 bis 10, dazu 11 = Super Saiyan Mode)
   function openRpeDialog(s) {
     const dlg = openSheet('RPE – wie hart war der Satz?',
-      h('p', { class: 'hint' }, 'RPE schätzt die Anstrengung: 10 = Muskelversagen, 9 = noch 1 Wiederholung möglich, 8 = noch 2, 7 = noch 3, 6 = noch 4 oder mehr.'),
+      h('p', { class: 'hint' }, '10 = Muskelversagen, 9 = noch 1 Wiederholung möglich, 8 = noch 2, 7 = noch 3, 6 = noch 4 oder mehr.'),
       h('div', { class: 'rpegrid' }, RPE_VALUES.map(v =>
         h('button', {
           class: 'btn rpeopt' + (s.rpe === v ? ' active' : ''), type: 'button',
           onclick: () => { s.rpe = v; saveDraft(); dlg.close(); renderTrain(); }
         }, fmtNum(v)))),
+      h('button', {
+        class: 'btn rpeopt ssj' + (s.rpe === RPE_SSJ ? ' active' : ''), type: 'button',
+        onclick: () => { s.rpe = RPE_SSJ; saveDraft(); dlg.close(); renderTrain(); }
+      }, h('b', null, '11 · Super Saiyan Mode'), h('small', null, 'über das Versagen hinaus')),
       s.rpe != null ? h('button', {
         class: 'btn', type: 'button',
         onclick: () => { delete s.rpe; saveDraft(); dlg.close(); renderTrain(); }
@@ -375,7 +438,7 @@
     const name = exName(ex.exerciseId);
     const card = h('div', { class: 'card ex' });
     card.append(h('div', { class: 'row between' },
-      h('div', {}, h('h2', {}, name), h('span', { class: 'tag' }, exCategory(ex.exerciseId))),
+      h('div', {}, h('h2', {}, name), ...exTags(exById.get(ex.exerciseId) || { category: DEFAULT_CATEGORY })),
       h('button', {
         class: 'icon', type: 'button', 'aria-label': 'Übung entfernen',
         onclick: () => {
@@ -408,10 +471,10 @@
           oninput: e => { s.reps = e.target.value; saveDraft(); }
         }),
         h('button', {
-          class: 'rpebtn' + (s.rpe != null ? ' set' : ''), type: 'button',
-          'aria-label': s.rpe != null ? `Satz ${j + 1}: RPE ${fmtNum(s.rpe)}` : `Satz ${j + 1}: RPE eintragen`,
+          class: 'rpebtn' + (s.rpe != null ? ' set' : '') + (s.rpe === RPE_SSJ ? ' ssj' : ''), type: 'button',
+          'aria-label': s.rpe != null ? `Satz ${j + 1}: RPE ${s.rpe === RPE_SSJ ? '11, Super Saiyan Mode' : fmtNum(s.rpe)}` : `Satz ${j + 1}: RPE eintragen`,
           onclick: () => openRpeDialog(s)
-        }, s.rpe != null ? fmtNum(s.rpe) : 'RPE')));
+        }, s.rpe != null ? rpeText(s.rpe) : 'RPE')));
     });
 
     card.append(h('button', {
@@ -461,12 +524,12 @@
       if (text) {
         for (const e of searchExercises(text)) {
           results.append(h('button', { class: 'sugg', type: 'button', role: 'option', onclick: () => addExerciseToDraft(e.id) },
-            h('span', { class: 'sname' }, e.name), h('span', { class: 'tag' }, e.category)));
+            h('span', { class: 'sname' }, e.name), h('span', { class: 'tags' }, ...exTags(e))));
         }
         // Gibt es genau diesen Namen noch nicht, kann man ihn direkt neu anlegen
-        if (!exercises.some(e => normKey(e.name) === normKey(text))) {
+        if (!exercises.some(e => exKey(e) === exKey({ name: text, gym: activeGym() }))) {
           results.append(h('button', { class: 'sugg new', type: 'button', role: 'option', onclick: () => createFromSearch(text) },
-            h('span', { class: 'sname' }, `＋ „${text}“ neu anlegen`), h('span', { class: 'tag' }, catSel.value)));
+            h('span', { class: 'sname' }, `＋ „${text}“ neu anlegen`), h('span', { class: 'tags' }, ...exTags({ category: catSel.value, gym: activeGym() }))));
         }
       }
       results.hidden = !results.children.length;
@@ -480,15 +543,34 @@
     });
 
     const fillExercises = () => {
-      const inCat = exercises.filter(e => e.category === catSel.value);
+      const inCat = exercises.filter(e => e.category === catSel.value && inScope(e));
       exSel.replaceChildren(
         h('option', { value: '' }, inCat.length ? 'Übung wählen …' : 'Noch keine Übungen hier'),
-        ...inCat.map(e => h('option', { value: e.id }, e.name)),
+        ...inCat.map(e => h('option', { value: e.id }, withGym(e))),
         h('option', { value: '__new__' }, '＋ Neue Übung anlegen …'));
       exSel.value = '';
       newBox.hidden = true;
     };
     fillExercises();
+
+    // --- Gym: Standard (überall) oder ein bestimmtes Gym; gilt für das laufende Training
+    const gymSel = h('select', { 'aria-label': 'Gym' },
+      h('option', { value: '' }, 'Standard (überall)'),
+      ...gymList().map(g => h('option', { value: g, selected: normKey(g) === normKey(activeGym()) }, g)),
+      h('option', { value: '__new__' }, '＋ Neues Gym …'));
+    gymSel.addEventListener('change', async () => {
+      let value = gymSel.value;
+      if (value === '__new__') {
+        value = cleanName(await askText('Neues Gym', 'Name des Gyms, z. B. FitnessFirst Paderborn', ''));
+        if (!value) { gymSel.value = activeGym(); return; }
+        // Gibt es das Gym schon (andere Schreibweise)? Dann dessen Schreibweise nehmen.
+        const known = gymList().find(g => normKey(g) === normKey(value));
+        if (known) value = known;
+      }
+      if (value) draft.gym = value; else delete draft.gym;
+      saveDraft();
+      renderTrain();
+    });
 
     catSel.addEventListener('change', () => {
       try { localStorage.setItem(LASTCAT_KEY, catSel.value); } catch (e) { /* egal */ }
@@ -501,6 +583,7 @@
     });
 
     return h('div', { class: 'card addcard' },
+      h('label', { class: 'field' }, 'Gym', gymSel),
       h('label', { class: 'field' }, 'Übung suchen', searchIn),
       results,
       h('div', { class: 'or' }, 'oder aus der Liste wählen'),
@@ -646,7 +729,7 @@
       v.append(h('div', { class: 'card wk' },
         h('div', { class: 'date' }, fmtDate(w.date)),
         h('ul', {}, w.exercises.map(ex => h('li', {},
-          h('b', {}, exName(ex.exerciseId), ' ', h('span', { class: 'tag' }, exCategory(ex.exerciseId))),
+          h('b', {}, exName(ex.exerciseId), ' ', ...exTags(exById.get(ex.exerciseId) || { category: DEFAULT_CATEGORY })),
           h('span', {}, summarize(ex.sets))))),
         h('div', { class: 'btns' },
           h('button', { class: 'btn small', type: 'button', onclick: () => repeatWorkout(w) }, 'Wiederholen'),
@@ -735,7 +818,7 @@
     }, CATEGORIES.map(cat => {
       const items = usable.filter(e => e.category === cat);
       return items.length
-        ? h('optgroup', { label: cat }, items.map(e => h('option', { value: e.id, selected: e.id === progressExerciseId }, e.name)))
+        ? h('optgroup', { label: cat }, items.map(e => h('option', { value: e.id, selected: e.id === progressExerciseId }, withGym(e))))
         : null;
     }));
 
@@ -767,10 +850,12 @@
     const nameIn = h('input', { type: 'text', value: ex.name, maxlength: '60', 'aria-label': 'Name' });
     const catIn = h('select', { 'aria-label': 'Kategorie' },
       CATEGORIES.map(c => h('option', { value: c, selected: c === ex.category }, c)));
+    const gymDl = h('datalist', { id: 'gymlist' }, gymList().map(g => h('option', { value: g })));
+    const gymIn = h('input', { type: 'text', value: ex.gym || '', maxlength: '60', list: 'gymlist', placeholder: 'leer = Standard (überall)', autocapitalize: 'words', autocomplete: 'off', 'aria-label': 'Gym' });
     const others = exercises.filter(o => o.id !== ex.id);
     const mergeSel = h('select', { 'aria-label': 'Zusammenführen mit' },
       h('option', { value: '' }, '– andere Übung wählen –'),
-      others.map(o => h('option', { value: o.id }, `${o.name} (${o.category})`)));
+      others.map(o => h('option', { value: o.id }, `${withGym(o)} (${o.category})`)));
 
     const done = async msg => {
       await refresh();
@@ -782,19 +867,22 @@
     const save = async () => {
       const name = cleanName(nameIn.value);
       if (!name) { alert('Bitte einen Namen eingeben.'); return; }
-      const clash = others.find(o => normKey(o.name) === normKey(name));
+      let gym = cleanName(gymIn.value);
+      const knownGym = gymList().find(g => normKey(g) === normKey(gym));
+      if (knownGym) gym = knownGym; // gleiche Schreibweise wie das vorhandene Gym
+      const clash = others.find(o => exKey(o) === exKey({ name, gym }));
       if (clash) {
-        alert(`„${clash.name}“ (${clash.category}) gibt es schon.\nWenn es dieselbe Übung ist, nutze unten „Zusammenführen“.`);
+        alert(`„${withGym(clash)}“ (${clash.category}) gibt es schon.\nWenn es dieselbe Übung ist, nutze unten „Zusammenführen“.`);
         return;
       }
-      await Storage.saveExercise({ id: ex.id, name, category: catIn.value });
+      await Storage.saveExercise({ id: ex.id, name, category: catIn.value, gym });
       await done('Gespeichert ✓');
     };
 
     const merge = async () => {
       const target = exById.get(mergeSel.value);
       if (!target) { toast('Bitte zuerst die Ziel-Übung wählen.'); return; }
-      if (!confirm(`Alle Sätze von „${ex.name}“ (${usage} Training${usage === 1 ? '' : 'e'}) werden zu „${target.name}“ übernommen und „${ex.name}“ wird entfernt.\n\nDas lässt sich nicht rückgängig machen. Fortfahren?`)) return;
+      if (!confirm(`Alle Sätze von „${withGym(ex)}“ (${usage} Training${usage === 1 ? '' : 'e'}) werden zu „${withGym(target)}“ übernommen und „${withGym(ex)}“ wird entfernt.\n\nDas lässt sich nicht rückgängig machen. Fortfahren?`)) return;
       await Storage.mergeExercises(ex.id, target.id);
       draft.exercises.forEach(d => { if (d.exerciseId === ex.id) d.exerciseId = target.id; });
       saveDraft();
@@ -817,6 +905,7 @@
       h('h2', {}, 'Übung bearbeiten'),
       h('label', { class: 'field' }, 'Name', nameIn),
       h('label', { class: 'field' }, 'Kategorie', catIn),
+      h('label', { class: 'field' }, 'Gym', gymIn), gymDl,
       h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Speichern'),
       h('hr'),
       h('p', { class: 'hint' }, 'Falsch geschrieben oder doppelt angelegt? Übernimm alle Sätze dieser Übung in eine andere:'),
@@ -836,7 +925,7 @@
       card.append(h('p', { class: 'hint' }, 'Noch keine Übungen. Lege sie im Tab „Training“ an.'));
       return card;
     }
-    card.append(h('p', { class: 'hint' }, 'Tippe auf eine Übung, um sie umzubenennen, die Kategorie zu ändern oder sie mit einer anderen zusammenzuführen.'));
+    card.append(h('p', { class: 'hint' }, 'Tippe auf eine Übung, um sie umzubenennen, die Kategorie oder das Gym zu ändern oder sie mit einer anderen zusammenzuführen.'));
     for (const cat of CATEGORIES) {
       const items = exercises.filter(e => e.category === cat);
       if (!items.length) continue;
@@ -844,7 +933,7 @@
         ...items.map(e => {
           const n = workouts.filter(w => w.exercises.some(x => x.exerciseId === e.id)).length;
           return h('button', { class: 'exrow', type: 'button', onclick: () => openExerciseDialog(e) },
-            h('span', {}, e.name), h('span', { class: 'muted' }, `${n}×`));
+            h('span', {}, e.name, e.gym ? h('span', { class: 'tag gym' }, e.gym) : null), h('span', { class: 'muted' }, `${n}×`));
         }));
     }
     return card;
@@ -956,10 +1045,33 @@
     if (changed || draft.exercises.length !== before) saveDraft();
   }
 
+  // Version 6 kannte noch den Satz-Typ "Failure". Er ist weggefallen: alte Sätze werden normal, mit RPE 10.
+  function fixFailure(s) {
+    if (s && s.type === 'failure') {
+      delete s.type;
+      if (s.rpe == null || s.rpe === '') s.rpe = 10;
+      return true;
+    }
+    return false;
+  }
+  async function migrateFailure() {
+    let draftChanged = false;
+    for (const ex of draft.exercises) for (const s of ex.sets || []) if (fixFailure(s)) draftChanged = true;
+    if (draftChanged) saveDraft();
+    let stored = false;
+    for (const w of workouts) {
+      let changed = false;
+      for (const ex of w.exercises) for (const s of ex.sets) if (fixFailure(s)) changed = true;
+      if (changed) { await Storage.saveWorkout(w); stored = true; }
+    }
+    if (stored) await refresh();
+  }
+
   (async function init() {
     try {
       await refresh();
       await migrateDraft();
+      await migrateFailure();
     } catch (e) {
       console.error(e);
       alert('Der lokale Speicher ist nicht verfügbar (privater Modus?). Die App kann Daten so nicht speichern.');
